@@ -1,0 +1,266 @@
+// Copyright 2026 The vsss-rs-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Splitting a secret into shares, and combining shares into the secret
+//!
+//! The arithmetic on secrets and shares goes through `field`, whose additions, subtractions and products choose by
+//! masks. No branch, early return or address here depends on a secret coefficient or a share's value: the loops and
+//! tests look only at counts and identifiers, which are public.
+
+use crate::{Error, Scalars, Share};
+use field::{Field, Limbs};
+use word::U256;
+
+ghost { from Rattle.field.specs use IsPrime, value };
+ghost { from native.List use get_elem?, get_or };
+
+/// The value at x of the polynomial with these coefficients, the constant first, by Horner's rule
+pub fn evaluate(field: &Field, coefficients: &[Limbs], x: Limbs) -> Limbs
+    requires { specs.Elements field.now coefficients.now × x < field.now }
+    ensures {
+        value field.now result ≡ specs.eval field.now (specs.values field.now coefficients.now) (value field.now x)
+    }
+    ensures below { result < field.now }
+{
+    field.bounded();
+    let mut sum = field.zero();
+    let mut i = coefficients.len();
+    while i > 0 {
+        i -= 1;
+        sum = field.add(field.mul(sum, x), coefficients[i]);
+    }
+    sum
+}
+
+/// Shares at 1, 2, .., limit of the polynomial with these coefficients, of which the first is the secret. Each
+/// coefficient has to be an element, which `Scalars::read` gives.
+pub fn split_secret_with_coefficients(
+    scalars: &Scalars,
+    threshold: usize,
+    limit: usize,
+    coefficients: &[Limbs],
+) -> Result<Vec<Share>, Error>
+    ensures ok {
+        (shares : _) → result ≡ Ok shares
+          → (length shares ≡ limit) × (length coefficients.now ≡ threshold) × (2 ≤ threshold) × (threshold ≤ limit)
+            × ((i : ℕ) (s : specs.Share) → get_elem? shares i ≡ Some s
+                → (value scalars.now s.identifier ≡ i + 1)
+                  × (value scalars.now s.value ≡ specs.eval scalars.now (specs.values scalars.now coefficients.now) (i + 1))
+                  × (s.identifier < scalars.now) × (s.value < scalars.now))
+    }
+    ensures outcome { specs.error_of result ≡ specs.split_error scalars.now threshold limit coefficients.now }
+{
+    let field = scalars.field();
+    if !elements(&field, coefficients) {
+        return Err(Error::InvalidShareElement);
+    }
+    split_secret_in(&field, threshold, limit, coefficients)
+}
+
+/// The secret that these shares give, if there are two or more with distinct identifiers other than 0. The theorem
+/// is the clause `secret`: from at least as many shares as the polynomial has coefficients, this is its value at 0.
+pub fn combine(scalars: &Scalars, shares: &[Share]) -> Result<Limbs, Error>
+    ensures ok {
+        (s : _) → result ≡ Ok s → (s < scalars.now)
+          × (value scalars.now s ≡ specs.interpolated scalars.now (specs.ids scalars.now shares.now) (specs.vals scalars.now shares.now))
+    }
+    ensures secret {
+        (f : List ℕ) (s : _) → result ≡ Ok s → length f ≤ length shares.now → specs.OnPolynomial scalars.now f shares.now
+          → value scalars.now s ≡ specs.eval scalars.now f 0
+    }
+    ensures outcome { specs.error_of result ≡ specs.combine_error scalars.now shares.now }
+{
+    let field = scalars.field();
+    if !inside(&field, shares) {
+        return Err(Error::InvalidShareElement);
+    }
+    combine_in(&field, shares)
+}
+
+/// t − 1 coefficients drawn uniformly below the order, after the secret: 32 bytes from the system at a time, and
+/// those that aren't below the order are drawn again, as the crate does. The draws branch on random bytes that are
+/// thrown away, and on nothing that is kept. The program ends if the system has no random bytes, as the crate's
+/// generator would.
+#[partial]
+#[unconfined]
+pub fn random_coefficients(scalars: &Scalars, threshold: usize, secret: Limbs) -> Vec<Limbs> {
+    let mut coefficients = Vec::new();
+    coefficients.push(secret);
+    while coefficients.len() < threshold {
+        let mut bytes = [0u8; 32];
+        if getrandom::fill(&mut bytes).is_err() {
+            panic!("getrandom::fill() failed.");
+        }
+        match scalars.read(&bytes) {
+            Some(c) => coefficients.push(c),
+            None => {}
+        }
+    }
+    coefficients
+}
+
+/// `limit` shares of the secret, any `threshold` of which give it back, from a polynomial with random coefficients.
+/// The shares are those of `split_secret_with_coefficients`, whose contract holds for them, but the random draw has
+/// no contract, so this function has none either.
+#[partial]
+#[unconfined]
+pub fn split_secret(scalars: &Scalars, threshold: usize, limit: usize, secret: Limbs) -> Result<Vec<Share>, Error> {
+    if limit < threshold {
+        return Err(Error::SharingLimitLessThanThreshold);
+    }
+    if threshold < 2 {
+        return Err(Error::SharingMinThreshold);
+    }
+    let coefficients = random_coefficients(scalars, threshold, secret);
+    split_secret_with_coefficients(scalars, threshold, limit, &coefficients)
+}
+
+
+/// Whether each number is below p. It looks at all of them, and at no branch on what they are.
+fn elements(field: &Field, numbers: &[Limbs]) -> bool
+    ensures { result ≡ true → specs.Elements field.now numbers.now }
+    ensures exact { result ≡ specs.all_below field.now numbers.now }
+{
+    let mut all = true;
+    let mut i = 0;
+    while i < numbers.len() {
+        all = all & field.contains(numbers[i]);
+        i += 1;
+    }
+    all
+}
+
+/// Whether both numbers of each share are below p, looking at all of them
+fn inside(field: &Field, shares: &[Share]) -> bool
+    ensures { result ≡ true → specs.Inside field.now shares.now }
+    ensures exact { result ≡ specs.shares_below field.now shares.now }
+{
+    let mut all = true;
+    let mut i = 0;
+    while i < shares.len() {
+        all = all & field.contains(shares[i].identifier()) & field.contains(shares[i].value());
+        i += 1;
+    }
+    all
+}
+
+/// `split_secret_with_coefficients` in a field that the caller knows to be large enough
+pub fn split_secret_in(
+    field: &Field,
+    threshold: usize,
+    limit: usize,
+    coefficients: &[Limbs],
+) -> Result<Vec<Share>, Error>
+    requires { specs.Elements field.now coefficients.now × 2 ^ 64 < field.now }
+    ensures ok {
+        (shares : _) → result ≡ Ok shares
+          → (length shares ≡ limit) × (length coefficients.now ≡ threshold) × (2 ≤ threshold) × (threshold ≤ limit)
+            × ((i : ℕ) (s : specs.Share) → get_elem? shares i ≡ Some s
+                → (value field.now s.identifier ≡ i + 1)
+                  × (value field.now s.value ≡ specs.eval field.now (specs.values field.now coefficients.now) (i + 1))
+                  × (s.identifier < field.now) × (s.value < field.now))
+    }
+    ensures outcome { specs.error_of result ≡ specs.sizes_error threshold limit (length coefficients.now) }
+{
+    if limit < threshold {
+        return Err(Error::SharingLimitLessThanThreshold);
+    }
+    if threshold < 2 {
+        return Err(Error::SharingMinThreshold);
+    }
+    if coefficients.len() != threshold {
+        return Err(Error::InvalidSizeRequest);
+    }
+    field.bounded();
+    let mut shares = Vec::new();
+    let mut i = 0;
+    while i < limit {
+        let x = field.element(U256::from_u64(i as u64 + 1));
+        let y = evaluate(field, coefficients, x);
+        shares.push(Share::with_identifier_and_value(x, y));
+        i += 1;
+    }
+    Ok(shares)
+}
+
+/// At least two shares, none at 0, and no identifier twice
+fn validate(field: &Field, shares: &[Share]) -> Result<(), Error>
+    requires { specs.Inside field.now shares.now }
+    ensures {
+        result ≡ Ok tt → (2 ≤ length shares.now) × specs.Distinct (specs.ids field.now shares.now)
+    }
+    ensures outcome { specs.error_of result ≡ specs.validate_error field.now shares.now }
+{
+    let n = shares.len();
+    if n < 2 {
+        return Err(Error::SharingMinThreshold);
+    }
+    let mut k = 0;
+    while k < n {
+        if field.is_zero(shares[k].identifier()) {
+            return Err(Error::SharingInvalidIdentifier);
+        }
+        k += 1;
+    }
+    let mut i = 0;
+    while i < n {
+        let mut j = i + 1;
+        while j < n {
+            if field.is_same(shares[i].identifier(), shares[j].identifier()) {
+                return Err(Error::SharingDuplicateIdentifier);
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// The polynomial's value at 0, by Lagrange's formula. Identifiers have to differ.
+fn interpolate(field: &Field, shares: &[Share]) -> Limbs
+    requires { IsPrime field.now × specs.Inside field.now shares.now }
+    ensures {
+        value field.now result ≡ specs.interpolated field.now (specs.ids field.now shares.now) (specs.vals field.now shares.now)
+    }
+    ensures below { result < field.now }
+{
+    field.bounded();
+    let n = shares.len();
+    let mut secret = field.zero();
+    let mut i = 0;
+    while i < n {
+        let x = shares[i].identifier();
+        let mut num = field.one();
+        let mut den = field.one();
+        let mut j = 0;
+        while j < n {
+            if j != i {
+                let other = shares[j].identifier();
+                den = field.mul(den, field.sub(other, x));
+                num = field.mul(num, other);
+            }
+            j += 1;
+        }
+        let basis = field.mul(num, field.invert(den));
+        secret = field.add(secret, field.mul(shares[i].value(), basis));
+        i += 1;
+    }
+    secret
+}
+
+/// `combine` in a prime field, for shares that the caller knows to be elements
+pub fn combine_in(field: &Field, shares: &[Share]) -> Result<Limbs, Error>
+    requires { IsPrime field.now × specs.Inside field.now shares.now }
+    ensures ok {
+        (s : _) → result ≡ Ok s → (s < field.now)
+          × (value field.now s ≡ specs.interpolated field.now (specs.ids field.now shares.now) (specs.vals field.now shares.now))
+    }
+    ensures secret {
+        (f : List ℕ) (s : _) → result ≡ Ok s → length f ≤ length shares.now → specs.OnPolynomial field.now f shares.now
+          → value field.now s ≡ specs.eval field.now f 0
+    }
+    ensures outcome { specs.error_of result ≡ specs.validate_error field.now shares.now }
+{
+    validate(field, shares)?;
+    Ok(interpolate(field, shares))
+}

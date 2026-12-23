@@ -1,0 +1,15 @@
+{
+  "name": "vsss-rs-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use vsss-rs-rattle, Shamir's and Feldman's secret sharing of the crate vsss-rs 6.0.1 with proofs, for Rattle: split a secret over the order of secp256k1 or P-256 so that any t of n shares give it back, and check shares against commitments.",
+  "plugins": [
+    {
+      "name": "vsss-rs-rattle",
+      "source": "./",
+      "description": "Use vsss-rs-rattle, Shamir's and Feldman's secret sharing of the crate vsss-rs 6.0.1 with proofs, for Rattle: split a secret over the order of secp256k1 or P-256 so that any t of n shares give it back, and check shares against commitments."
+    }
+  ]
+}

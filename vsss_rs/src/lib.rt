@@ -1,0 +1,121 @@
+// Copyright 2026 The vsss-rs-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Shamir's secret sharing over a prime field, and Feldman's check of shares, after the Rust crate `vsss-rs`
+//!
+//! A secret is the constant of a polynomial with t coefficients, and each share is its value at another point. Any t
+//! shares give the secret back (`shamir::combine`, theorem `combined` in `specs/Lemmas/Polynomials.antt`), and t - 1
+//! shares fit every secret equally well (theorem `hiding`).
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod feldman;
+pub mod shamir;
+
+use field::{Field, Limbs};
+use std::marker::Model;
+use word::U256;
+
+ghost { from Rattle.field.specs use IsPrime, value };
+ghost { from Rattle.core.specs.Numbers.Bits use of_big_endian };
+
+/// The order of the group of secp256k1, a prime
+const SECP256K1_N: U256 =
+    U256::new(0xbfd25e8cd0364141, 0xbaaedce6af48a03b, 0xfffffffffffffffe, 0xffffffffffffffff);
+
+/// The order of the group of P-256, a prime
+const P256_N: U256 = U256::new(0xf3b9cac2fc632551, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000);
+
+/// A prime field of more than 2^64 elements, as sharing needs: the scalars of a curve
+#[derive(Clone, Copy)]
+pub struct Scalars {
+    field: Field,
+    ghost prime: { IsPrime field },
+    ghost large: { 2 ^ 64 < field },
+}
+
+impl Model for Scalars {
+    ghost Value = { ℕ };
+    ghost Scalars = { λ field. field };
+}
+
+impl Scalars {
+    /// The scalars of secp256k1, the field of `k256::Scalar`
+    pub fn secp256k1() -> Scalars
+        ensures { result ≡ 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141 }
+    {
+        Scalars { field: Field::new(SECP256K1_N) }
+    }
+
+    /// The scalars of P-256, the field of `p256::Scalar`
+    pub fn p256() -> Scalars
+        ensures { result ≡ 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551 }
+    {
+        Scalars { field: Field::new(P256_N) }
+    }
+
+    /// The field, for its arithmetic
+    #[inline]
+    pub fn field(&self) -> Field
+        ensures { result ≡ self.now × IsPrime result × 2 ^ 64 < result }
+    {
+        self.field
+    }
+
+    /// The element that 32 bytes spell, the highest first, if they spell a number below p
+    pub fn read(&self, bytes: &[u8; 32]) -> Option<Limbs>
+        ensures some {
+            (a : _) → result ≡ Some a → (a < self.now) × (value self.now a ≡ of_big_endian bytes.now)
+        }
+        ensures none { result ≡ None → self.now ≤ of_big_endian bytes.now }
+    {
+        self.field.read(bytes, 0)
+    }
+}
+
+/// Why sharing or combining failed, with the names of the crate's errors
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Error {
+    InvalidShareElement,
+    SharingMinThreshold,
+    SharingLimitLessThanThreshold,
+    SharingInvalidIdentifier,
+    SharingDuplicateIdentifier,
+    InvalidSizeRequest,
+}
+
+/// One share: the point it was taken at, and the polynomial's value there. Both are field elements.
+#[derive(Clone, Copy)]
+pub struct Share {
+    identifier: Limbs,
+    value: Limbs,
+}
+
+impl Model for Share {
+    ghost Value = { specs.Share };
+    ghost Share = { λ identifier value. record { identifier = identifier; value = value } };
+}
+
+impl Share {
+    #[inline]
+    pub const fn with_identifier_and_value(identifier: Limbs, value: Limbs) -> Share
+        ensures { result.identifier ≡ identifier × result.value ≡ value }
+    {
+        Share { identifier, value }
+    }
+
+    #[inline]
+    pub fn identifier(&self) -> Limbs
+        ensures { result ≡ self.now.identifier }
+    {
+        self.identifier
+    }
+
+    #[inline]
+    pub fn value(&self) -> Limbs
+        ensures { result ≡ self.now.value }
+    {
+        self.value
+    }
+}

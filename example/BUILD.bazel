@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "example",
+    deps = [
+        "//field",
+        "//vsss_rs",
+        "//weierstrass",
+        "//word",
+        "@rattle//library/std",
+    ],
+)

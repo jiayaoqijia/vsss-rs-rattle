@@ -1,0 +1,182 @@
+-- Copyright 2026 The vsss-rs-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Shamir's secret sharing over the numbers modulo a prime p.
+--
+-- A share is an identifier x and a value y, both below p. Shares of a secret s are the values of a polynomial whose
+-- constant is s. `Lemmas.Polynomials` proves the two theorems: `interpolated` gives the constant back from any t
+-- shares of a polynomial with t coefficients, and t - 1 shares are those of a polynomial for every secret.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.field.specs use minus, over, plus, times, value
+from native.List use get_elem?, get_or, length
+from std.Option use none, some
+from Rattle.weierstrass.specs use Curve, Point, Triple, add, affine, infinity, multiple, point
+from Rattle.vsss_rs.types use Error
+from RattleGenerated.Prelude use Bool, Err, Ok, Option, Result, cond, eqb, false, ltb, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+-- A polynomial is the list of its coefficients, the constant first. Its value at x, by Horner's rule:
+abbrev pub eval : (p : ℕ) → List ℕ → ℕ → ℕ
+eval p [] x = 0
+eval p (c ∷ cs) x = plus p c (times p x (eval p cs x))
+
+-- The list without its element at an index
+abbrev pub without : List ℕ → ℕ → List ℕ
+without [] _ = []
+without (x ∷ xs) zero = xs
+without (x ∷ xs) (suc i) = x ∷ without xs i
+
+-- A product from the left, as code computes it
+abbrev pub product : (p acc : ℕ) → List ℕ → ℕ
+product p acc [] = acc
+product p acc (a ∷ rest) = product p (times p acc a) rest
+
+-- Each element minus x
+abbrev pub differences : (p x : ℕ) → List ℕ → List ℕ
+differences p x [] = []
+differences p x (y ∷ ys) = minus p y x ∷ differences p x ys
+
+-- The coefficient of the share at index i in the value at 0: the product of the other identifiers, over the product
+-- of their differences from this one.
+abbrev pub basis : (p : ℕ) → List ℕ → ℕ → ℕ
+basis p xs i =
+    over p (product p 1 (without xs i)) (product p 1 (differences p (get_or xs i 0) (without xs i)))
+
+-- f 0 + ... + f (n - 1), from the left
+abbrev pub sum_to : (p n : ℕ) → (ℕ → ℕ) → ℕ
+sum_to p zero f = 0
+sum_to p (suc n) f = plus p (sum_to p n f) (f n)
+
+-- What shares give: each value times its coefficient, added up from the first share on
+abbrev pub interpolated : (p : ℕ) → (xs ys : List ℕ) → ℕ
+interpolated p xs ys = sum_to p (length xs) λ i. times p (get_or ys i 0) (basis p xs i)
+
+-- No identifier comes twice.
+abbrev pub Distinct : List ℕ → Type 0
+Distinct xs = (i j : ℕ) → i < length xs → j < length xs → get_or xs i 0 ≡ get_or xs j 0 → i ≡ j
+
+abbrev pub Below : ℕ → List ℕ → Type 0
+Below p xs = (i : ℕ) → i < length xs → get_or xs i 0 < p
+
+-- ---- What code holds
+
+-- A share as code holds it: both numbers are elements in Montgomery's form, so that `value p` gives what they stand for.
+pub record Share : Type 0 where
+  pub identifier : ℕ
+  pub value : ℕ
+
+abbrev pub values : ℕ → List ℕ → List ℕ
+values p [] = []
+values p (a ∷ rest) = value p a ∷ values p rest
+
+abbrev pub ids : ℕ → List Share → List ℕ
+ids p [] = []
+ids p (s ∷ rest) = value p s.identifier ∷ ids p rest
+
+abbrev pub vals : ℕ → List Share → List ℕ
+vals p [] = []
+vals p (s ∷ rest) = value p s.value ∷ vals p rest
+
+-- Each number is below p, as code needs.
+abbrev pub Elements : ℕ → List ℕ → Type 0
+Elements p l = (i a : ℕ) → get_elem? l i ≡ some a → a < p
+
+abbrev pub Inside : ℕ → List Share → Type 0
+Inside p shares = (i : ℕ) (s : Share) → get_elem? shares i ≡ some s → (s.identifier < p) × (s.value < p)
+
+-- The shares lie on the polynomial f.
+abbrev pub OnPolynomial : ℕ → List ℕ → List Share → Type 0
+OnPolynomial p f shares =
+    (i : ℕ) (s : Share) → get_elem? shares i ≡ some s → value p s.value ≡ eval p f (value p s.identifier)
+
+-- ---- When code refuses, and with which error
+
+-- Whether each number is below p
+abbrev pub all_below : ℕ → List ℕ → Bool
+all_below p [] = true
+all_below p (a ∷ rest) = ltb a p && all_below p rest
+
+-- Whether both numbers of each share are below p
+abbrev pub shares_below : ℕ → List Share → Bool
+shares_below p [] = true
+shares_below p (s ∷ rest) = (ltb s.identifier p && ltb s.value p) && shares_below p rest
+
+-- Whether x is in the list
+abbrev pub has : ℕ → List ℕ → Bool
+has x [] = false
+has x (y ∷ ys) = eqb y x || has x ys
+
+-- Whether a number comes twice in the list
+abbrev pub repeats : List ℕ → Bool
+repeats [] = false
+repeats (x ∷ xs) = has x xs || repeats xs
+
+-- The error of a result, or none if it is Ok
+abbrev pub error_of : {A : Type 0} → Result A Error → Option Error
+error_of (Ok _) = none
+error_of (Err e) = some e
+
+-- The error that splitting with these sizes gives, in the order in which code tests them, or none
+abbrev pub sizes_error : (threshold limit count : ℕ) → Option Error
+sizes_error t n k =
+    cond (ltb n t) (some Error.SharingLimitLessThanThreshold)
+      (cond (ltb t 2) (some Error.SharingMinThreshold) (cond (eqb k t) none (some Error.InvalidSizeRequest)))
+
+-- The error of `split_secret_with_coefficients`, or none
+abbrev pub split_error : (p threshold limit : ℕ) → List ℕ → Option Error
+split_error p t n cs = cond (all_below p cs) (sizes_error t n (length cs)) (some Error.InvalidShareElement)
+
+-- The error of shares that are elements: fewer than 2, an identifier 0, an identifier twice; or none
+abbrev pub validate_error : ℕ → List Share → Option Error
+validate_error p shares =
+    cond (ltb (length shares) 2) (some Error.SharingMinThreshold)
+      (cond (has 0 (ids p shares)) (some Error.SharingInvalidIdentifier)
+        (cond (repeats (ids p shares)) (some Error.SharingDuplicateIdentifier) none))
+
+-- The error of `combine`, or none
+abbrev pub combine_error : ℕ → List Share → Option Error
+combine_error p shares = cond (shares_below p shares) (validate_error p shares) (some Error.InvalidShareElement)
+
+-- ---- Feldman's commitments, on secp256k1
+
+-- The curve and its generator, as in SEC 2
+abbrev pub secp256k1 : Curve
+secp256k1 = record { p = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f; a = 0; b = 7 }
+
+abbrev pub order : ℕ
+order = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141
+
+abbrev pub G : Point
+G = affine 0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
+      0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8
+
+-- The commitments to coefficients a0, a1, ..: a0 G, a1 G, ..
+abbrev pub commits : Curve → Point → List ℕ → List Point
+commits C P [] = []
+commits C P (a ∷ rest) = multiple C 256 a P ∷ commits C P rest
+
+-- The error of `commitments_vartime`, or none
+abbrev pub commit_error : List ℕ → Option Error
+commit_error cs = cond (all_below order cs) none (some Error.InvalidShareElement)
+
+-- The points that code holds
+abbrev pub points : Curve → List Triple → List Point
+points C [] = []
+points C (t ∷ rest) = point C t ∷ points C rest
+
+-- What verifying a share at x computes from the commitments V0, V1, ..: acc + pw V0 + pw x V1 + pw x^2 V2 + ..,
+-- added from the left, as code adds them
+abbrev pub csum : (C : Curve) (n : ℕ) → Point → List Point → (x pw : ℕ) → Point
+csum C n acc [] x pw = acc
+csum C n acc (V ∷ Vs) x pw = csum C n (add C acc (multiple C 256 pw V)) Vs x (times n pw x)
+
+-- The laws of a group of prime order n that P generates. They hold for the generator of secp256k1, as is well known,
+-- but `weierstrass` doesn't prove the group law, so the theorem of Feldman's check takes them as its hypotheses.
+pub record Laws (C : Curve) (n : ℕ) (P : Point) : Type 0 where
+  pub sum : (a b : ℕ) → a < n → b < n → add C (multiple C 256 a P) (multiple C 256 b P) ≡ multiple C 256 (plus n a b) P
+  pub power : (k a : ℕ) → k < n → a < n → multiple C 256 k (multiple C 256 a P) ≡ multiple C 256 (times n k a) P
+  pub apart : (a b : ℕ) → a < n → b < n → multiple C 256 a P ≡ multiple C 256 b P → a ≡ b

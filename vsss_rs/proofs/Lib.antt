@@ -1,0 +1,563 @@
+-- Copyright 2026 The vsss-rs-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ℕ,
+    ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.field.specs use minus, over, plus, times, value
+from Rattle.field.specs.Lemmas.Division use times-inverse
+from Rattle.field.specs.Lemmas.Primes use prime-p256-n, prime-secp256k1-n
+from native.Bool use ltb
+from native.List use get_elem?, get_elem?-eq-none
+from std.Bool use ◌&&◌
+from std.Option use none, some
+use Rattle.vsss_rs.crate.needs as needs
+from Rattle.vsss_rs.crate.proofs.Lists use
+    all_below-at, all_below-snoc, has-at, has-snoc, repeats-at, repeats-none, shares_below-snoc, take-at,
+    commits-snoc, length-points, points-drop, points-snoc, value-below,
+    differences-snoc, horner-step, ids-at, ids-below, length-ids, length-vals, length-values, on-lists, product-snoc,
+    snoc-at, vals-at, values-at, without-snoc, without-snoc-at
+from Rattle.field.specs use IsPrime
+from Rattle.field.specs.Lemmas.Primes use prime-secp256k1-p
+from Rattle.vsss_rs.specs use G, Laws, commits, csum, order, points, secp256k1
+from Rattle.vsss_rs.specs use all_below, has, repeats, shares_below
+from Rattle.vsss_rs.specs.Lemmas.Feldman use feldman
+from Rattle.weierstrass.specs use IsTriple, Point, add, Triple, finite, infinity, multiple, point
+from Rattle.weierstrass.specs.Lemmas.Formulas use multiple-infinity
+from native.List use drop, drop-length
+from std.Logic use ◌↔◌
+from std.Bool use ◌||◌
+from std.Path use subst
+from Rattle.vsss_rs.specs use basis, differences, eval, ids, product, sum_to, vals, values, without
+from Rattle.vsss_rs.specs.Lemmas.Polynomials use combined
+from native.List use get_or, length-append, length-take_of_le, take-length, take-suc
+from native.Nat use mod-eq_of_lt
+from std.Path use ap, ap₂, sym, ◌∙◌
+
+pub mod Lists
+
+pub ruleset default_tactic = (auto, length-ids, length-vals, length-values)
+
+ne-of-eqb : (a b : ℕ) → eqb a b ≡ false → a ≢ b
+ne-of-eqb a b h e = absurd (grind only (h, e))
+
+pub shamir-evaluate-loop-i-preserved {𝓁} : needs.shamir-evaluate-loop-i-preserved-goal {𝓁}
+shamir-evaluate-loop-i-preserved known =
+    let p = known.args.field.now in
+    let cs = known.args.coefficients.now in
+    let V = values p cs in
+    let x = value p known.args.x in
+    let c = known.element-coefficients.value in
+    let inv = known.loop-i.invariant in
+    let large : 1 < p = known.bounded.ensures.value.0.0 in
+    let back : suc known.i.result ≡ known.loop-i.i = omega (known.i.is, known.loop-i-test.is) in
+    let lt : suc known.i.result ≤ length V = omega (back, inv.2, length-values p cs) in
+    let sum : value p known.loop-i.sum ≡ eval p (drop (suc known.i.result) V) x =
+      inv.0 ∙ ap (λ m. eval p (drop m V) x) (sym back) in
+    (known.add-sum.ensures.value ∙ ap (λ it. plus p it (value p c)) known.mul.ensures.value
+      ∙ horner-step p large V known.i.result (value p known.loop-i.sum) x (value p c) lt
+          (values-at p cs known.i.result c known.element-coefficients.is) sum,
+     known.add-sum.ensures.below, omega (known.i.is, inv.2))
+
+pub shamir-split_secret_in-loop-i-preserved {𝓁} : needs.shamir-split_secret_in-loop-i-preserved-goal {𝓁}
+shamir-split_secret_in-loop-i-preserved known =
+    let p = known.args.field.now in
+    let inv = known.loop-i.invariant in
+    let made = known.with_identifier_and_value.ensures.value in
+    let new = known.push.ensures.value in
+    let at-x : value p known.element-x.result ≡ known.loop-i.i + 1 =
+      known.element-x.ensures.value ∙ ap (λ it. it % p) known.from_u64.ensures.value
+      ∙ mod-eq_of_lt (omega (known.loop-i-test.is, known.requires.1, known.ranges.limit, known.wide_words.address_space)) in
+    (rw new (omega (inv.0, length-append known.loop-i.shares [ known.with_identifier_and_value.result ], known.i.is)),
+     omega (known.i.is, known.loop-i-test.is),
+     λ k s at. elim (snoc-at known.loop-i.shares known.with_identifier_and_value.result k s (rw (sym new) at)) [
+       | inl old ↦ inv.2 k s old
+       | inr last ↦
+           let is-s : known.with_identifier_and_value.result ≡ s = last.1 in
+           let id : s.identifier ≡ known.element-x.result = ap (λ t. t.identifier) (sym is-s) ∙ made.0 in
+           let va : s.value ≡ known.evaluate-y.result = ap (λ t. t.value) (sym is-s) ∙ made.1 in
+           let k-is : k ≡ known.loop-i.i = last.0 ∙ inv.0 in
+           (ap (value p) id ∙ at-x ∙ ap (λ m. m + 1) (sym k-is),
+            ap (value p) va ∙ known.evaluate-y.ensures.value
+              ∙ ap (eval p (values p known.args.coefficients.now)) (at-x ∙ ap (λ m. m + 1) (sym k-is)),
+            rw id known.element-x.ensures.below,
+            rw va known.evaluate-y.ensures.below)
+     ])
+
+pub shamir-validate-loop-j-preserved {𝓁} : needs.shamir-validate-loop-j-preserved-goal {𝓁}
+shamir-validate-loop-j-preserved known =
+    let p = known.args.field.now in
+    let L = known.args.shares.now in
+    let inv = known.loop-j.invariant in
+    let xi : get_or (ids p L) known.loop-i.i 0 ≡ value p known.identifier-2.result =
+      ids-at p L known.loop-i.i known.element-shares.value known.element-shares.is
+      ∙ ap (value p) (sym known.identifier-2.ensures.value) in
+    let xj : get_or (ids p L) known.loop-j.j 0 ≡ value p known.identifier-3.result =
+      ids-at p L known.loop-j.j known.element-shares-2.value known.element-shares-2.is
+      ∙ ap (value p) (sym known.identifier-3.ensures.value) in
+    let differ : value p known.identifier-2.result ≢ value p known.identifier-3.result =
+      ne-of-eqb _ _ (sym known.is_same.ensures.value ∙ known.if-is_same.is) in
+    (omega (inv.0, known.j-2.is), omega (known.loop-j-test.is, known.j-2.is), inv.2, inv.3, inv.4, inv.5,
+     λ b low high.
+       let cases : (b < known.loop-j.j) ⊎ (b ≡ known.loop-j.j) = omega (high, known.j-2.is) in
+       elim cases [
+         | inl before ↦ inv.6 b low before
+         | inr here ↦ λ e. differ (sym xi ∙ e ∙ ap (λ m. get_or (ids p L) m 0) here ∙ xj)
+       ],
+     inv.7)
+
+pub shamir-interpolate-loop-j-init {𝓁} : needs.shamir-interpolate-loop-j-init-goal {𝓁}
+shamir-interpolate-loop-j-init known =
+    let p = known.args.field.now in
+    let L = known.args.shares.now in
+    let inv = known.loop-i.invariant in
+    let s = known.element-shares.value in
+    let id = known.identifier-x.ensures.value in
+    (inv.0, inv.1, known.loop-i-test.is, inv.3,
+     ap (value p) id ∙ sym (ids-at p L known.loop-i.i s known.element-shares.is),
+     rw id (known.requires.1 known.loop-i.i s known.element-shares.is).0,
+     known.one-num.ensures.value, known.one-den.ensures.value, known.one-num.ensures.below, known.one-den.ensures.below,
+     omega)
+
+pub shamir-interpolate-loop-j-preserved {𝓁} : needs.shamir-interpolate-loop-j-preserved-goal {𝓁}
+shamir-interpolate-loop-j-preserved known =
+    let p = known.args.field.now in
+    let L = known.args.shares.now in
+    let xs = ids p L in
+    let i = known.loop-i.i in
+    let j = known.loop-j.j in
+    let inv = known.loop-j.invariant in
+    let xi = get_or xs i 0 in
+    let xj = get_or xs j 0 in
+    let size : length xs ≡ length L = length-ids p L in
+    let lenL : length (take j xs) ≡ j = length-take_of_le j xs (omega (inv.3, size, known.loop-j-test.is)) in
+    let tk : take known.j.result xs ≡ take j xs ++ [ xj ] =
+      let step : known.j.result ≡ suc j = omega known.j.is in
+      ap (λ m. take m xs) step ∙ take-suc xs j 0 (omega (inv.3, size, known.loop-j-test.is)) in
+    let W = without (take j xs) i in
+    let last : known.j.result ≤ known.len-n.result = omega (known.j.is, known.loop-j-test.is) in
+    elim known.if-j-i.branch [
+      | inl way ↦
+          let other : xj ≡ value p way.identifier-other.result =
+            ids-at p L j way.element-shares-2.value way.element-shares-2.is
+            ∙ ap (value p) (sym way.identifier-other.ensures.value) in
+          let next : without (take known.j.result xs) i ≡ W ++ [ xj ] =
+            ap (λ l. without l i) tk ∙ without-snoc (take j xs) xj i (λ e. way.if-j-i.is (sym (e ∙ lenL))) in
+          let num : value p known.if-j-i.num ≡ product p 1 (without (take known.j.result xs) i) =
+            ap (value p) way.num-is ∙ way.mul-num.ensures.value
+            ∙ ap₂ (times p) inv.6 (sym other)
+            ∙ sym (product-snoc p 1 W xj) ∙ ap (product p 1) (sym next) in
+          let den : value p known.if-j-i.den ≡ product p 1 (differences p xi (without (take known.j.result xs) i)) =
+            ap (value p) way.den-is ∙ way.mul-den.ensures.value
+            ∙ ap₂ (times p) inv.7 (way.sub.ensures.value ∙ ap₂ (minus p) (sym other) inv.4)
+            ∙ sym (product-snoc p 1 (differences p xi W) (minus p xj xi))
+            ∙ ap (product p 1) (sym (differences-snoc p xi W xj)) ∙ ap (λ l. product p 1 (differences p xi l)) (sym next) in
+          (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, num, den,
+           rw way.num-is way.mul-num.ensures.below, rw way.den-is way.mul-den.ensures.below, last)
+      | inr way ↦
+          let i-is : i ≡ length (take j xs) = sym way.if-j-i.is ∙ sym lenL in
+          let next : without (take known.j.result xs) i ≡ W =
+            ap (λ l. without l i) tk ∙ ap (λ m. without (take j xs ++ [ xj ]) m) i-is
+            ∙ without-snoc-at (take j xs) xj ∙ ap (λ m. without (take j xs) m) (sym i-is) in
+          (inv.0, inv.1, inv.2, inv.3, inv.4, inv.5,
+           ap (value p) way.num-is ∙ inv.6 ∙ ap (product p 1) (sym next),
+           ap (value p) way.den-is ∙ inv.7 ∙ ap (λ l. product p 1 (differences p xi l)) (sym next),
+           rw way.num-is inv.8, rw way.den-is inv.9, last)
+    ]
+
+pub shamir-interpolate-loop-i-preserved {𝓁} : needs.shamir-interpolate-loop-i-preserved-goal {𝓁}
+shamir-interpolate-loop-i-preserved known =
+    let p = known.args.field.now in
+    let L = known.args.shares.now in
+    let xs = ids p L in
+    let i = known.loop-i.i in
+    let inv = known.loop-j.invariant in
+    let F : ℕ → ℕ = λ k. times p (get_or (vals p L) k 0) (basis p xs k) in
+    let all : take known.loop-j.j xs ≡ xs =
+      ap (λ m. take m xs) (omega (inv.3, inv.10, known.loop-j-test.is, length-ids p L)) ∙ take-length xs in
+    let n-is : value p known.loop-j.num ≡ product p 1 (without xs i) = inv.6 ∙ ap (λ l. product p 1 (without l i)) all in
+    let d-is : value p known.loop-j.den ≡ product p 1 (differences p (get_or xs i 0) (without xs i)) =
+      inv.7 ∙ ap (λ l. product p 1 (differences p (get_or xs i 0) (without l i))) all in
+    let b-is : value p known.mul-basis.result ≡ basis p xs i =
+      known.mul-basis.ensures.value
+      ∙ ap₂ (times p) n-is (known.invert.ensures.value ∙ ap (λ d. d ^ (p - 2) % p) d-is)
+      ∙ times-inverse p (product p 1 (without xs i)) (product p 1 (differences p (get_or xs i 0) (without xs i))) in
+    let v-is : value p known.value.result ≡ get_or (vals p L) i 0 =
+      ap (value p) known.value.ensures.value ∙ sym (vals-at p L i known.element-shares.value known.element-shares.is) in
+    let next : suc i ≡ known.i.result = omega known.i.is in
+    let m-is : value p known.mul.result ≡ F i = known.mul.ensures.value ∙ ap₂ (times p) v-is b-is in
+    (known.add-secret.ensures.value ∙ ap₂ (plus p) inv.0 m-is ∙ ap (λ m. sum_to p m F) next,
+     known.add-secret.ensures.below, omega (known.i.is, inv.2), inv.3)
+
+pub shamir-combine_in-returns-clause-secret {𝓁} : needs.shamir-combine_in-returns-clause-secret-goal {𝓁}
+shamir-combine_in-returns-clause-secret known f s ok short on =
+    let p = known.args.field.now in
+    let L = known.args.shares.now in
+    let checked = known.validate.ensures.value known.in_ok-validate.is in
+    let same : known.interpolate.result ≡ s = cc ok in
+    rw (sym same) (known.interpolate.ensures.value
+      ∙ combined p known.requires.0 f (ids p L) (vals p L) (rw (length-ids p L) short) checked.1
+          (ids-below p known.requires.0.0 L) (on-lists p f L on))
+
+pub impl-Scalars-secp256k1-invariant_of-result {𝓁} : needs.impl-Scalars-secp256k1-invariant_of-result-goal {𝓁}
+impl-Scalars-secp256k1-invariant_of-result known =
+    record { prime = rw known.new.ensures.value prime-secp256k1-n; large = rw known.new.ensures.value (omega only) }
+
+pub impl-Scalars-p256-invariant_of-result {𝓁} : needs.impl-Scalars-p256-invariant_of-result-goal {𝓁}
+impl-Scalars-p256-invariant_of-result known =
+    record { prime = rw known.new.ensures.value prime-p256-n; large = rw known.new.ensures.value (omega only) }
+
+-- Both tests passed, or neither did.
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both true true e = (refl, refl)
+both true false e = absurd (cc e)
+both false b e = absurd (cc e)
+
+-- An element is at an index below the length.
+found : {A : Type 0} (l : List A) (k : ℕ) (a : A) → get_elem? l k ≡ some a → k < length l
+found l k a at =
+    let cases : (k < length l) ⊎ (length l ≤ k) = omega in
+    elim cases [
+      | inl lt ↦ lt
+      | inr ge ↦ absurd (cc (sym at ∙ get_elem?-eq-none l ge))
+    ]
+
+is-below : (a p : ℕ) → ltb a p ≡ true → a < p
+is-below a p e = grind only e
+
+pub shamir-elements-loop-i-preserved {𝓁} : needs.shamir-elements-loop-i-preserved-goal {𝓁}
+shamir-elements-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    (λ all k a lk at.
+       let parts = both known.loop-i.all known.contains.result (sym known.all.is ∙ all) in
+       let cases : (k < known.loop-i.i) ⊎ (k ≡ known.loop-i.i) = omega (lk, known.i.is) in
+       elim cases [
+         | inl old ↦ inv.0 parts.0 k a old at
+         | inr here ↦
+             let same : a ≡ known.element-numbers.value =
+               cc (sym at ∙ ap (get_elem? known.args.numbers.now) here ∙ known.element-numbers.is) in
+             rw same (is-below _ _ (sym known.contains.ensures.value ∙ parts.1))
+       ],
+     omega (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+     let xs = known.args.numbers.now in
+     let p = known.args.field.now in
+     let a = known.element-numbers.value in
+     let tk : take known.i.result xs ≡ take known.loop-i.i xs ++ [ a ] =
+       let step : known.i.result ≡ suc known.loop-i.i = omega known.i.is in
+       ap (λ m. take m xs) step ∙ take-at xs known.loop-i.i a known.element-numbers.is in
+     known.all.is ∙ ap₂ (λ x y. x && y) inv.2 known.contains.ensures.value
+       ∙ sym (all_below-snoc p (take known.loop-i.i xs) a) ∙ ap (all_below p) (sym tk))
+
+pub shamir-elements-returns-clause-exact {𝓁} : needs.shamir-elements-returns-clause-exact-goal {𝓁}
+shamir-elements-returns-clause-exact known =
+    let xs = known.args.numbers.now in
+    known.loop-i.invariant.2
+      ∙ ap (λ m. all_below known.args.field.now (take m xs))
+          (omega (known.loop-i.invariant.1, known.loop-i-test.is, known.len.ensures.value))
+      ∙ ap (all_below known.args.field.now) (take-length xs)
+
+pub shamir-elements-returns {𝓁} : needs.shamir-elements-returns-goal {𝓁}
+shamir-elements-returns known all k a at =
+    known.loop-i.invariant.0 all k a (omega (found known.args.numbers.now k a at, known.loop-i-test.is, known.len.ensures.value)) at
+
+pub shamir-inside-loop-i-preserved {𝓁} : needs.shamir-inside-loop-i-preserved-goal {𝓁}
+shamir-inside-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    (λ all k s lk at.
+       let parts = both (known.loop-i.all && known.contains.result) known.contains-2.result (sym known.all.is ∙ all) in
+       let first = both known.loop-i.all known.contains.result parts.0 in
+       let cases : (k < known.loop-i.i) ⊎ (k ≡ known.loop-i.i) = omega (lk, known.i.is) in
+       elim cases [
+         | inl old ↦ inv.0 first.0 k s old at
+         | inr here ↦
+             let same : s ≡ known.element-shares.value =
+               cc (sym at ∙ ap (get_elem? known.args.shares.now) here ∙ known.element-shares.is) in
+             (rw (same, sym known.identifier.ensures.value) (is-below _ _ (sym known.contains.ensures.value ∙ first.1)),
+              rw (same, sym known.value.ensures.value) (is-below _ _ (sym known.contains-2.ensures.value ∙ parts.1)))
+       ],
+     omega (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+     let xs = known.args.shares.now in
+     let p = known.args.field.now in
+     let s = known.element-shares.value in
+     let tk : take known.i.result xs ≡ take known.loop-i.i xs ++ [ s ] =
+       let step : known.i.result ≡ suc known.loop-i.i = omega known.i.is in
+       ap (λ m. take m xs) step ∙ take-at xs known.loop-i.i s known.element-shares.is in
+     let c1 : known.contains.result ≡ ltb s.identifier p =
+       known.contains.ensures.value ∙ ap (λ a. ltb a p) known.identifier.ensures.value in
+     let c2 : known.contains-2.result ≡ ltb s.value p =
+       known.contains-2.ensures.value ∙ ap (λ a. ltb a p) known.value.ensures.value in
+     let joined : known.all.result ≡ (shares_below p (take known.loop-i.i xs) && (ltb s.identifier p && ltb s.value p)) =
+       grind_qf only (known.all.is, inv.2, c1, c2) in
+     joined ∙ sym (shares_below-snoc p (take known.loop-i.i xs) s) ∙ ap (shares_below p) (sym tk))
+
+pub shamir-inside-returns-clause-exact {𝓁} : needs.shamir-inside-returns-clause-exact-goal {𝓁}
+shamir-inside-returns-clause-exact known =
+    let xs = known.args.shares.now in
+    known.loop-i.invariant.2
+      ∙ ap (λ m. shares_below known.args.field.now (take m xs))
+          (omega (known.loop-i.invariant.1, known.loop-i-test.is, known.len.ensures.value))
+      ∙ ap (shares_below known.args.field.now) (take-length xs)
+
+pub shamir-inside-returns {𝓁} : needs.shamir-inside-returns-goal {𝓁}
+shamir-inside-returns known all k s at =
+    known.loop-i.invariant.0 all k s (omega (found known.args.shares.now k s at, known.loop-i-test.is, known.len.ensures.value)) at
+
+-- ---- Feldman
+
+pub feldman-curve-new-requires {𝓁} : needs.feldman-curve-new-requires-goal {𝓁}
+feldman-curve-new-requires known =
+    (subst IsPrime (sym known.new-f.ensures.value) prime-secp256k1-p, known.zero.ensures.below, known.element.ensures.below)
+
+pub feldman-commitments_vartime-loop-i-preserved {𝓁} : needs.feldman-commitments_vartime-loop-i-preserved-goal {𝓁}
+feldman-commitments_vartime-loop-i-preserved known =
+    let C = secp256k1 in
+    let inv = known.loop-i.invariant in
+    let cv : known.curve-curve.result ≡ C = known.curve-curve.ensures.value in
+    let nv : known.field-n.result ≡ order = known.field-n.ensures.value.0 ∙ known.secp256k1.ensures.value in
+    let V = values order known.args.coefficients.now in
+    let a = known.element-coefficients.value in
+    let m = known.mul.result in
+    let new = known.push.ensures.value in
+    let size : length V ≡ length known.args.coefficients.now = length-values order known.args.coefficients.now in
+    let at-a : get_or V known.loop-i.i 0 ≡ value order a =
+      values-at order known.args.coefficients.now known.loop-i.i a known.element-coefficients.is in
+    let pm : point C m ≡ multiple C 256 (value order a) G =
+      subst (λ c. point c m ≡ multiple c 256 known.number.result (finite c known.generator-g.result)) cv known.mul.ensures.value
+      ∙ ap (λ k. multiple C 256 k (finite C known.generator-g.result)) (known.number.ensures.value ∙ ap (λ f. value f a) nv)
+      ∙ ap (multiple C 256 (value order a)) known.generator-g.ensures.value.0 in
+    let step : known.i.result ≡ suc known.loop-i.i = omega known.i.is in
+    let tk : take known.i.result V ≡ take known.loop-i.i V ++ [ value order a ] =
+      ap (λ k. take k V) step ∙ take-suc V known.loop-i.i 0 (omega (known.loop-i-test.is, known.len.ensures.value, size))
+      ∙ ap (λ it. take known.loop-i.i V ++ [ it ]) at-a in
+    (λ k t at. elim (snoc-at known.loop-i.points m k t (rw (sym new) at)) [
+       | inl old ↦ inv.0 k t old
+       | inr last ↦ rw (sym last.1) (subst (λ c. IsTriple c m) cv known.mul.ensures.inside)
+     ],
+     ap (points C) new ∙ points-snoc C known.loop-i.points m ∙ ap (λ l. l ++ [ point C m ]) inv.1
+     ∙ ap (λ it. commits C G (take known.loop-i.i V) ++ [ it ]) pm
+     ∙ sym (commits-snoc C G (take known.loop-i.i V) (value order a)) ∙ ap (commits C G) (sym tk),
+     rw new (omega (inv.2, length-append known.loop-i.points [ m ], known.i.is)),
+     omega (known.i.is, known.loop-i-test.is, known.len.ensures.value),
+     let cs = known.args.coefficients.now in
+     let below : ltb a order ≡ true =
+       sym (known.contains.ensures.value ∙ ap (ltb a) nv) ∙ known.if-not-contains.is in
+     let tc : take known.i.result cs ≡ take known.loop-i.i cs ++ [ a ] =
+       ap (λ k. take k cs) step ∙ take-at cs known.loop-i.i a known.element-coefficients.is in
+     ap (all_below order) tc ∙ all_below-snoc order (take known.loop-i.i cs) a ∙ grind_qf only (inv.4, below))
+
+pub feldman-commitments_vartime-returns-then-not-contains-clause-outcome {𝓁}
+    : needs.feldman-commitments_vartime-returns-then-not-contains-clause-outcome-goal {𝓁}
+feldman-commitments_vartime-returns-then-not-contains-clause-outcome known =
+    let a = known.element-coefficients.value in
+    let nv : known.field-n.result ≡ order = known.field-n.ensures.value.0 ∙ known.secp256k1.ensures.value in
+    let off : ltb a order ≡ false = sym (known.contains.ensures.value ∙ ap (ltb a) nv) ∙ known.if-not-contains.is in
+    let none-below = all_below-at order known.args.coefficients.now known.loop-i.i a known.element-coefficients.is off in
+    grind_qf only (none-below)
+
+pub feldman-commitments_vartime-returns-clause-outcome {𝓁} : needs.feldman-commitments_vartime-returns-clause-outcome-goal {𝓁}
+feldman-commitments_vartime-returns-clause-outcome known =
+    let inv = known.loop-i.invariant in
+    let cs = known.args.coefficients.now in
+    let ends : length cs ≡ known.loop-i.i = omega (inv.3, known.loop-i-test.is, known.len.ensures.value) in
+    let all : all_below order cs ≡ true =
+      ap (all_below order) (sym (take-length cs)) ∙ ap (λ k. all_below order (take k cs)) ends ∙ inv.4 in
+    grind_qf only (all)
+
+pub feldman-commitments_vartime-returns {𝓁} : needs.feldman-commitments_vartime-returns-goal {𝓁}
+feldman-commitments_vartime-returns known c ok =
+    let inv = known.loop-i.invariant in
+    let V = values order known.args.coefficients.now in
+    let all : take known.loop-i.i V ≡ V =
+      ap (λ k. take k V) (omega (inv.3, known.loop-i-test.is, known.len.ensures.value, length-values order known.args.coefficients.now))
+      ∙ take-length V in
+    let same : known.loop-i.points ≡ c = cc ok in
+    rw (sym same) (inv.1 ∙ ap (commits secp256k1 G) all)
+
+-- After the loop: the share is accepted when y G is the sum, and the value is not 0.
+accepted : (r : Bool) (x y : ℕ) (lhs sum : Point)
+    → ((r ≡ true) ↔ (lhs ≡ sum))
+    → lhs ≡ multiple secp256k1 256 y G
+    → x ≢ 0 → y ≢ 0
+    → (r ≡ true) ↔ ((x ≢ 0) × (y ≢ 0) × (multiple secp256k1 256 y G ≡ sum))
+accepted r x y lhs sum same is nx ny = (λ e. (nx, ny, sym is ∙ same.0 e), λ h. same.1 (is ∙ h.2))
+
+pub feldman-verify_share_vartime-loop-j-preserved {𝓁} : needs.feldman-verify_share_vartime-loop-j-preserved-goal {𝓁}
+feldman-verify_share_vartime-loop-j-preserved known =
+    let C = secp256k1 in
+    let inv = known.loop-j.invariant in
+    let cv : known.curve-curve.result ≡ C = known.curve-curve.ensures.value in
+    let nv : known.field-n.result ≡ order = known.field-n.ensures.value.0 ∙ known.secp256k1.ensures.value in
+    let L = known.args.commitments.now in
+    let pts = points C L in
+    let x = value order known.identifier-x.result in
+    let w = value order known.loop-j.power in
+    let t = known.element-value.value in
+    let toL : known.deref.result.now ≡ L = known.deref.ensures.value ∙ sym known.fields_of-commitments.is in
+    let in-L : get_elem? L known.loop-j.j ≡ some t = subst (λ l. get_elem? l known.loop-j.j ≡ some t) toL known.element-value.is in
+    let e-drop = points-drop C L known.loop-j.j t in-L in
+    let pt : point C known.match-to_affine.term ≡ multiple C 256 w (point C t) =
+      elim known.match-to_affine.branch [
+        | inl way ↦
+            let q = way.in-Some.field-0 in
+            let at : point C t ≡ finite C q =
+              subst (λ c. point c t ≡ finite c q) cv (known.to_affine.ensures.some q way.in-Some.is).0 in
+            ap (point C) way.term-is
+            ∙ subst (λ c. point c way.mul-term.result ≡ multiple c 256 way.number.result (finite c q)) cv
+                way.mul-term.ensures.value
+            ∙ ap (λ k. multiple C 256 k (finite C q)) (way.number.ensures.value ∙ ap (λ f. value f known.loop-j.power) nv)
+            ∙ ap (multiple C 256 w) (sym at)
+        | inr way ↦
+            let at : point C t ≡ infinity = subst (λ c. point c t ≡ infinity) cv (known.to_affine.ensures.none way.in-None.is) in
+            ap (point C) way.term-is
+            ∙ subst (λ c. point c way.infinity-term.result ≡ infinity) cv way.infinity-term.ensures.value
+            ∙ sym (multiple-infinity C 256 w) ∙ ap (multiple C 256 w) (sym at)
+      ] in
+    let ps : point C known.add-sum.result ≡ add C (point C known.loop-j.sum) (multiple C 256 w (point C t)) =
+      subst (λ c. point c known.add-sum.result ≡ add c (point c known.loop-j.sum) (point c known.match-to_affine.term)) cv
+        known.add-sum.ensures.value
+      ∙ ap (add C (point C known.loop-j.sum)) pt in
+    let pw : value order known.mul-power.result ≡ times order w x =
+      subst (λ f. value f known.mul-power.result ≡ times f (value f known.loop-j.power) (value f known.identifier-x.result))
+        nv known.mul-power.ensures.value in
+    let next : known.j.result ≡ suc known.loop-j.j = omega known.j.is in
+    (ap (λ k. csum C order (point C known.add-sum.result) (drop k pts) x (value order known.mul-power.result)) next
+      ∙ ap₂ (λ P v. csum C order P (drop (suc known.loop-j.j) pts) x v) ps pw
+      ∙ ap (λ l. csum C order (point C known.loop-j.sum) l x w) (sym e-drop)
+      ∙ inv.0,
+     subst (λ c. IsTriple c known.add-sum.result) cv known.add-sum.ensures.inside,
+     subst (λ f. known.mul-power.result < f) nv known.mul-power.ensures.below,
+     omega (known.j.is, known.loop-j-test.is, known.len.ensures.value, ap length known.fields_of-commitments.is))
+
+pub feldman-verify_share_vartime-returns {𝓁} : needs.feldman-verify_share_vartime-returns-goal {𝓁}
+feldman-verify_share_vartime-returns known sx sy =
+    let C = secp256k1 in
+    let inv = known.loop-j.invariant in
+    let cv : known.curve-curve.result ≡ C = known.curve-curve.ensures.value in
+    let nv : known.field-n.result ≡ order = known.field-n.ensures.value.0 ∙ known.secp256k1.ensures.value in
+    let L = known.args.commitments.now in
+    let pts = points C L in
+    let xi : known.identifier-x.result ≡ known.args.share.now.identifier = known.identifier-x.ensures.value in
+    let yi : known.value-y.result ≡ known.args.share.now.value = known.value-y.ensures.value in
+    let x = value order known.args.share.now.identifier in
+    let y = value order known.args.share.now.value in
+    let jlen : known.loop-j.j ≡ length pts =
+      omega (inv.3, known.loop-j-test.is, known.len.ensures.value, ap length known.fields_of-commitments.is, length-points C L) in
+    let sum-is : point C known.loop-j.sum ≡ csum C order infinity pts x 1 =
+      sym (ap (λ l. csum C order (point C known.loop-j.sum) l (value order known.identifier-x.result) (value order known.loop-j.power))
+        (ap (λ k. drop k pts) jlen ∙ drop-length pts))
+      ∙ inv.0 ∙ ap (λ v. csum C order infinity pts (value order v) 1) xi in
+    let lhs-is : point C known.mul-lhs.result ≡ multiple C 256 y G =
+      subst (λ c. point c known.mul-lhs.result ≡ multiple c 256 known.number-2.result (finite c known.generator.result)) cv
+        known.mul-lhs.ensures.value
+      ∙ ap (λ k. multiple C 256 k (finite C known.generator.result))
+          (known.number-2.ensures.value ∙ ap (λ f. value f known.value-y.result) nv ∙ ap (value order) yi)
+      ∙ ap (multiple C 256 y) known.generator.ensures.value.0 in
+    let none : known.is_zero.result || known.is_zero-2.result ≡ false = known.if-is_zero-is_zero.is in
+    let zx : known.is_zero.result ≡ false = grind_qf only (none) in
+    let zy : known.is_zero-2.result ≡ false = grind_qf only (none) in
+    let nx : x ≢ 0 =
+      ne-of-eqb x 0 (ap (λ v. eqb (value order v) 0) (sym xi) ∙ ap (λ f. eqb (value f known.identifier-x.result) 0) (sym nv)
+        ∙ sym known.is_zero.ensures.value ∙ zx) in
+    let nz : y ≢ 0 =
+      ne-of-eqb y 0 (ap (λ v. eqb (value order v) 0) (sym yi) ∙ ap (λ f. eqb (value f known.value-y.result) 0) (sym nv)
+        ∙ sym known.is_zero-2.ensures.value ∙ zy) in
+    let same = known.same_point.ensures.value in
+    accepted known.same_point.result x y (point C known.mul-lhs.result) (csum C order infinity pts x 1)
+      (λ e. same.0 e ∙ sum-is, λ h. same.1 (h ∙ sym sum-is)) lhs-is nx nz
+
+pub feldman-verify_share_vartime-returns-clause-exact {𝓁} : needs.feldman-verify_share_vartime-returns-clause-exact-goal {𝓁}
+feldman-verify_share_vartime-returns-clause-exact known f laws below committed sx sy =
+    let C = secp256k1 in
+    let large : 1 < order = omega in
+    let x = value order known.args.share.now.identifier in
+    let y = value order known.args.share.now.value in
+    let r = feldman-verify_share_vartime-returns known sx sy in
+    let th = feldman C order G laws large f below x y (value-below order _ large) (value-below order _ large) in
+    let at : csum C order infinity (points C known.args.commitments.now) x 1 ≡ csum C order infinity (commits C G f) x 1 =
+      ap (λ l. csum C order infinity l x 1) committed in
+    (λ e. let h = r.0 e in (h.0, h.1, th.0 (h.2 ∙ at)), λ h. r.1 (h.0, h.1, th.1 h.2 ∙ sym at))
+
+-- ---- Which error `validate` gives
+
+pub shamir-validate-returns-then-is_zero-clause-outcome {𝓁} : needs.shamir-validate-returns-then-is_zero-clause-outcome-goal {𝓁}
+shamir-validate-returns-then-is_zero-clause-outcome known =
+    let p = known.args.field.now in
+    let L = known.args.shares.now in
+    let X = ids p L in
+    let k = known.loop-k.k in
+    let s = known.element-shares.value in
+    let size : length X ≡ length L = length-ids p L in
+    let lt2 : ltb (length L) 2 ≡ false = grind only (known.if-n-lt2.is, known.len-n.ensures.value) in
+    let zero : value p s.identifier ≡ 0 =
+      grind only (known.is_zero.ensures.value, known.if-is_zero.is, known.identifier.ensures.value) in
+    let h0 : has 0 X ≡ true =
+      has-at 0 X k (omega (known.loop-k-test.is, known.len-n.ensures.value, size))
+        (ids-at p L k s known.element-shares.is ∙ zero) in
+    grind_qf only (lt2, h0)
+
+pub shamir-validate-loop-k-preserved {𝓁} : needs.shamir-validate-loop-k-preserved-goal {𝓁}
+shamir-validate-loop-k-preserved known =
+    let p = known.args.field.now in
+    let L = known.args.shares.now in
+    let X = ids p L in
+    let k = known.loop-k.k in
+    let s = known.element-shares.value in
+    let inv = known.loop-k.invariant in
+    let size : length X ≡ length L = length-ids p L in
+    let lt : k < length X = omega (known.loop-k-test.is, inv.1, size) in
+    let at : get_or X k 0 ≡ value p s.identifier = ids-at p L k s known.element-shares.is in
+    let nonzero : eqb (get_or X k 0) 0 ≡ false =
+      rw at (grind only (known.is_zero.ensures.value, known.if-is_zero.is, known.identifier.ensures.value)) in
+    let tk : take known.k.result X ≡ take k X ++ [ get_or X k 0 ] =
+      let step : known.k.result ≡ suc k = omega known.k.is in
+      ap (λ m. take m X) step ∙ take-suc X k 0 lt in
+    (omega (known.k.is, known.loop-k-test.is), inv.1, inv.2,
+     ap (has 0) tk ∙ has-snoc 0 (take k X) (get_or X k 0) ∙ grind_qf only (inv.3, nonzero))
+
+pub shamir-validate-loop-i-init {𝓁} : needs.shamir-validate-loop-i-init-goal {𝓁}
+shamir-validate-loop-i-init known =
+    let p = known.args.field.now in
+    let L = known.args.shares.now in
+    let X = ids p L in
+    let inv = known.loop-k.invariant in
+    let all : take known.loop-k.k X ≡ X =
+      ap (λ m. take m X) (omega (inv.0, inv.1, known.loop-k-test.is, length-ids p L)) ∙ take-length X in
+    (omega only, inv.1, inv.2, λ a b low. absurd (omega low), sym (ap (has 0) all) ∙ inv.3)
+
+pub shamir-validate-returns-then-is_same-clause-outcome {𝓁} : needs.shamir-validate-returns-then-is_same-clause-outcome-goal {𝓁}
+shamir-validate-returns-then-is_same-clause-outcome known =
+    let p = known.args.field.now in
+    let L = known.args.shares.now in
+    let X = ids p L in
+    let inv = known.loop-j.invariant in
+    let size : length X ≡ length L = length-ids p L in
+    let lt2 : ltb (length L) 2 ≡ false = grind only (inv.4, inv.3) in
+    let xi : get_or X known.loop-i.i 0 ≡ value p known.identifier-2.result =
+      ids-at p L known.loop-i.i known.element-shares.value known.element-shares.is
+      ∙ ap (value p) (sym known.identifier-2.ensures.value) in
+    let xj : get_or X known.loop-j.j 0 ≡ value p known.identifier-3.result =
+      ids-at p L known.loop-j.j known.element-shares-2.value known.element-shares-2.is
+      ∙ ap (value p) (sym known.identifier-3.ensures.value) in
+    let same : value p known.identifier-2.result ≡ value p known.identifier-3.result =
+      grind only (known.is_same.ensures.value, known.if-is_same.is) in
+    let twice : repeats X ≡ true =
+      repeats-at X known.loop-i.i known.loop-j.j inv.0 (omega (known.loop-j-test.is, inv.3, size))
+        (xi ∙ same ∙ sym xj) in
+    grind_qf only (lt2, inv.7, twice)
+
+pub shamir-validate-returns-clause-outcome {𝓁} : needs.shamir-validate-returns-clause-outcome-goal {𝓁}
+shamir-validate-returns-clause-outcome known =
+    let p = known.args.field.now in
+    let L = known.args.shares.now in
+    let X = ids p L in
+    let inv = known.loop-i.invariant in
+    let size : length X ≡ length L = length-ids p L in
+    let lt2 : ltb (length L) 2 ≡ false = grind only (inv.2, inv.1) in
+    let once : repeats X ≡ false =
+      repeats-none X (λ a b ab bl. inv.3 a b (omega (ab, bl, size, inv.1, known.loop-i-test.is)) ab (omega (bl, size, inv.1))) in
+    grind_qf only (lt2, inv.4, once)

@@ -1,0 +1,18 @@
+# The same benchmark, with the Rust crate.
+[package]
+name = "bench-rust"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+vsss-rs = { version = "=6.0.1", default-features = false, features = ["std", "curve"] }
+k256 = { version = "=0.14.0", features = ["arithmetic"] }
+ff = "0.14"
+rand_core = "0.10"
+rand_chacha = "0.10"
+
+[profile.release]
+lto = true
+codegen-units = 1

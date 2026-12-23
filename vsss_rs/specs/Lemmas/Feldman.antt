@@ -1,0 +1,73 @@
+-- Copyright 2026 The vsss-rs-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Feldman's check accepts exactly the shares of the committed polynomial, in a group with the laws of `Laws`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.field.specs use minus, plus, times
+from Rattle.field.specs.Lemmas.Division use plus-below, times-below, times-nothing
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from Rattle.vsss_rs.specs use Below, Laws, commits, csum, eval
+from Rattle.vsss_rs.specs.Lemmas.Polynomials use eval-below
+from Rattle.weierstrass.specs use Curve, Point, add, double, infinity, multiple
+from native.Bool use eqb
+from native.List use get_or, length
+from native.Nat use mod-eq_of_lt, zero-mod
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Logic use ◌↔◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- 0 P is the point at infinity, for any number of digits.
+pub multiple-zero : (C : Curve) (digits : ℕ) (P : Point) → multiple C digits 0 P ≡ infinity
+unfolding multiple
+multiple-zero C zero P = refl
+multiple-zero C (suc digits) P = ap (double C) (multiple-zero C digits P)
+
+plus-zero-times : (n e : ℕ) → e < n → plus n 0 (times n 1 e) ≡ e
+unfolding plus times
+plus-zero-times n e small =
+    ap (λ it. (0 + it) % n) (ap (λ it. it % n) (omega only) ∙ mod-eq_of_lt small) ∙ ap (λ it. it % n) (omega only)
+    ∙ mod-eq_of_lt small
+
+plus-nothing : (n s pw : ℕ) → s < n → plus n s (times n pw 0) ≡ s
+unfolding plus
+plus-nothing n s pw small = ap (λ it. (s + it) % n) (times-nothing n pw) ∙ ap (λ it. it % n) (omega only) ∙ mod-eq_of_lt small
+
+below-tail : (n a : ℕ) (A : List ℕ) → Below n (a ∷ A) → Below n A
+below-tail n a A below i li = below (suc i) (omega only li)
+
+-- From any start s G and power pw, the sum is (s + pw f(x)) G.
+csum-exp : (C : Curve) (n : ℕ) (P : Point) → Laws C n P → 1 < n → (A : List ℕ) → Below n A → (x s pw : ℕ)
+    → x < n → s < n → pw < n
+    → csum C n (multiple C 256 s P) (commits C P A) x pw ≡ multiple C 256 (plus n s (times n pw (eval n A x))) P
+csum-exp C n P laws large [] below x s pw sx ss sp = ap (λ it. multiple C 256 it P) (sym (plus-nothing n s pw ss))
+csum-exp C n P laws large (a ∷ A) below x s pw sx ss sp =
+    let sa : a < n = below 0 (omega only) in
+    let t = times n pw a in
+    let st : t < n = times-below n pw a large in
+    let next : add C (multiple C 256 s P) (multiple C 256 pw (multiple C 256 a P)) ≡ multiple C 256 (plus n s t) P =
+      ap (add C (multiple C 256 s P)) (laws.power pw a sp sa) ∙ laws.sum s t ss st in
+    let e = eval n A x in
+    let moved : plus n (plus n s t) (times n (times n pw x) e) ≡ plus n s (times n pw (plus n a (times n x e))) =
+      ring large (reify var) refl in
+    ap (λ acc. csum C n acc (commits C P A) x (times n pw x)) next
+    ∙ csum-exp C n P laws large A (below-tail n a A below) x (plus n s t) (times n pw x) sx (plus-below n s t large)
+        (times-below n pw x large)
+    ∙ ap (λ it. multiple C 256 it P) moved
+
+-- What `verify_share_vartime` computes is f(x) G, for the polynomial f whose coefficients are committed.
+pub verified : (C : Curve) (n : ℕ) (P : Point) → Laws C n P → 1 < n → (A : List ℕ) → Below n A → (x : ℕ) → x < n
+    → csum C n infinity (commits C P A) x 1 ≡ multiple C 256 (eval n A x) P
+verified C n P laws large A below x sx =
+    ap (λ acc. csum C n acc (commits C P A) x 1) (sym (multiple-zero C 256 P))
+    ∙ csum-exp C n P laws large A below x 0 1 sx (omega only large) large
+    ∙ ap (λ it. multiple C 256 it P) (plus-zero-times n (eval n A x) (eval-below n large A x))
+
+-- So y G is that sum exactly when y is the share of f at x.
+pub feldman : (C : Curve) (n : ℕ) (P : Point) → Laws C n P → 1 < n → (A : List ℕ) → Below n A → (x y : ℕ) → x < n → y < n
+    → (multiple C 256 y P ≡ csum C n infinity (commits C P A) x 1) ↔ (y ≡ eval n A x)
+feldman C n P laws large A below x y sx sy =
+    let sum = verified C n P laws large A below x sx in
+    (λ same. laws.apart y (eval n A x) sy (eval-below n large A x) (same ∙ sum),
+     λ is. ap (λ it. multiple C 256 it P) is ∙ sym sum)

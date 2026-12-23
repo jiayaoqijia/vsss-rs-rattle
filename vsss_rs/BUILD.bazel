@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "vsss_rs",
+    const_eval = True,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//field",
+        "//weierstrass",
+        "//word",
+        "//getrandom",
+        "@rattle//library/std",
+    ],
+)

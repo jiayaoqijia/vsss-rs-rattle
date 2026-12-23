@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="vsss-rs-rattle: a curve through three points, a key at its start, and a check mark, between brackets">
+  <rect width="128" height="128" rx="28" fill="#16213a"/>
+  <g fill="none" stroke="#4f6fa8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M26 30 H16 V98 H26"/>
+    <path d="M102 30 H112 V98 H102"/>
+  </g>
+  <path d="M30 70 C44 30 64 26 76 44 S94 70 98 40" fill="none" stroke="#7fa7ff" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="30" cy="70" r="7" fill="#ffd166"/>
+  <circle cx="54" cy="36" r="5" fill="#7fa7ff"/>
+  <circle cx="76" cy="44" r="5" fill="#7fa7ff"/>
+  <circle cx="92" cy="58" r="5" fill="#7fa7ff"/>
+  <path d="M50 92 L59 101 L77 83" fill="none" stroke="#5fe3a1" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

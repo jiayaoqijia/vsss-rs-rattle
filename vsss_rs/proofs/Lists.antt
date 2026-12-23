@@ -1,0 +1,207 @@
+-- Copyright 2026 The vsss-rs-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The lists of identifiers and values that shares give, and how the loops build products
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.field.specs use minus, plus, times, value
+from Rattle.field.specs.Lemmas.Ring use ring, var
+from RattleGenerated.Prelude use Bool, eqb, false, ltb, true, ◌&&◌, ◌||◌
+from Rattle.vsss_rs.specs use Distinct, Inside, all_below, combine_error, has, repeats, shares_below, validate_error
+from Rattle.vsss_rs.specs use
+    Below, OnPolynomial, Share, commits, differences, eval, ids, points, product, vals, values, without
+from Rattle.weierstrass.specs use Curve, Point, Triple, multiple, point
+from native.List use drop, drop-eq-get_or-cons, get_elem?, get_or, length, take
+from native.Nat use mod-lt
+from std.Logic use inl, inr, ◌⊎◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌≢◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub length-ids : (p : ℕ) (l : List Share) → length (ids p l) ≡ length l
+length-ids p [] = refl
+length-ids p (s ∷ l) = ap suc (length-ids p l)
+
+pub length-vals : (p : ℕ) (l : List Share) → length (vals p l) ≡ length l
+length-vals p [] = refl
+length-vals p (s ∷ l) = ap suc (length-vals p l)
+
+pub length-values : (p : ℕ) (l : List ℕ) → length (values p l) ≡ length l
+length-values p [] = refl
+length-values p (a ∷ l) = ap suc (length-values p l)
+
+pub ids-at : (p : ℕ) (l : List Share) (j : ℕ) (s : Share) → get_elem? l j ≡ some s → get_or (ids p l) j 0 ≡ value p s.identifier
+ids-at p [] j s at = absurd (cc at)
+ids-at p (t ∷ l) zero s at = ap (λ it. value p (Share.identifier it)) (some-inj at)
+  where
+    some-inj : {a b : Share} → some a ≡ some b → a ≡ b
+    some-inj e = cc e
+ids-at p (t ∷ l) (suc j) s at = ids-at p l j s at
+
+pub vals-at : (p : ℕ) (l : List Share) (j : ℕ) (s : Share) → get_elem? l j ≡ some s → get_or (vals p l) j 0 ≡ value p s.value
+vals-at p [] j s at = absurd (cc at)
+vals-at p (t ∷ l) zero s at = cc at
+vals-at p (t ∷ l) (suc j) s at = vals-at p l j s at
+
+pub values-at : (p : ℕ) (l : List ℕ) (j a : ℕ) → get_elem? l j ≡ some a → get_or (values p l) j 0 ≡ value p a
+values-at p [] j a at = absurd (cc at)
+values-at p (b ∷ l) zero a at = cc at
+values-at p (b ∷ l) (suc j) a at = values-at p l j a at
+
+pub without-snoc : (l : List ℕ) (a i : ℕ) → i ≢ length l → without (l ++ [ a ]) i ≡ without l i ++ [ a ]
+without-snoc [] a zero ne = absurd (ne refl)
+without-snoc [] a (suc i) ne = refl
+without-snoc (x ∷ l) a zero ne = refl
+without-snoc (x ∷ l) a (suc i) ne = ap (λ it. x ∷ it) (without-snoc l a i (λ e. ne (ap suc e)))
+
+pub without-snoc-at : (l : List ℕ) (a : ℕ) → without (l ++ [ a ]) (length l) ≡ without l (length l)
+without-snoc-at [] a = refl
+without-snoc-at (x ∷ l) a = ap (λ it. x ∷ it) (without-snoc-at l a)
+
+pub differences-snoc : (p z : ℕ) (l : List ℕ) (a : ℕ) → differences p z (l ++ [ a ]) ≡ differences p z l ++ [ minus p a z ]
+differences-snoc p z [] a = refl
+differences-snoc p z (y ∷ l) a = ap (λ it. minus p y z ∷ it) (differences-snoc p z l a)
+
+pub product-snoc : (p acc : ℕ) (l : List ℕ) (a : ℕ) → product p acc (l ++ [ a ]) ≡ times p (product p acc l) a
+product-snoc p acc [] a = refl
+product-snoc p acc (b ∷ l) a = product-snoc p (times p acc b) l a
+
+-- ---- For the loops
+
+pub snoc-at : {A : Type 0} (l : List A) (a : A) (k : ℕ) (b : A) → get_elem? (l ++ [ a ]) k ≡ some b
+    → (get_elem? l k ≡ some b) ⊎ ((k ≡ length l) × (a ≡ b))
+snoc-at [] a zero b e = inr (refl, cc e)
+snoc-at [] a (suc k) b e = absurd (cc e)
+snoc-at (x ∷ l) a zero b e = inl e
+snoc-at (x ∷ l) a (suc k) b e = elim (snoc-at l a k b e) [
+    | inl h ↦ inl h
+    | inr h ↦ inr (ap suc h.0, h.1)
+  ]
+
+-- One step of Horner's rule, from the top coefficient down
+pub horner-step : (p : ℕ) → 1 < p → (V : List ℕ) (i a x c : ℕ) → suc i ≤ length V → get_or V i 0 ≡ c
+    → a ≡ eval p (drop (suc i) V) x → plus p (times p a x) c ≡ eval p (drop i V) x
+horner-step p large V i a x c lt at sum =
+    let e = eval p (drop (suc i) V) x in
+    let swapped : plus p (times p e x) c ≡ plus p c (times p x e) = ring large (reify var) refl in
+    ap (λ it. plus p (times p it x) c) sum ∙ swapped ∙ ap (λ it. plus p it (times p x e)) (sym at)
+    ∙ sym (ap (λ l. eval p l x) (drop-eq-get_or-cons V i 0 lt))
+
+pub value-below : (p n : ℕ) → 1 < p → value p n < p
+unfolding value
+value-below p n large = mod-lt _ (omega only large)
+
+pub ids-below : (p : ℕ) → 1 < p → (l : List Share) → Below p (ids p l)
+ids-below p large [] i li = absurd (omega only li)
+ids-below p large (s ∷ l) zero li = value-below p s.identifier large
+ids-below p large (s ∷ l) (suc i) li = ids-below p large l i (omega only li)
+
+pub on-lists : (p : ℕ) (f : List ℕ) (l : List Share) → OnPolynomial p f l
+    → (i : ℕ) → i < length (ids p l) → get_or (vals p l) i 0 ≡ eval p f (get_or (ids p l) i 0)
+on-lists p f [] on i li = absurd (omega only li)
+on-lists p f (s ∷ l) on zero li = on 0 s refl
+on-lists p f (s ∷ l) on (suc i) li = on-lists p f l (λ k t e. on (suc k) t e) i (omega only li)
+
+-- ---- Points and commitments
+
+pub points-drop : (C : Curve) (L : List Triple) (j : ℕ) (t : Triple) → get_elem? L j ≡ some t
+    → drop j (points C L) ≡ point C t ∷ drop (suc j) (points C L)
+points-drop C [] j t at = absurd (cc at)
+points-drop C (u ∷ L) zero t at = ap (λ it. point C it ∷ points C L) (cc at)
+points-drop C (u ∷ L) (suc j) t at = points-drop C L j t at
+
+pub length-points : (C : Curve) (L : List Triple) → length (points C L) ≡ length L
+length-points C [] = refl
+length-points C (t ∷ L) = ap suc (length-points C L)
+
+pub points-snoc : (C : Curve) (L : List Triple) (t : Triple) → points C (L ++ [ t ]) ≡ points C L ++ [ point C t ]
+points-snoc C [] t = refl
+points-snoc C (u ∷ L) t = ap (λ it. point C u ∷ it) (points-snoc C L t)
+
+pub commits-snoc : (C : Curve) (P : Point) (A : List ℕ) (a : ℕ) → commits C P (A ++ [ a ]) ≡ commits C P A ++ [ multiple C 256 a P ]
+commits-snoc C P [] a = refl
+commits-snoc C P (b ∷ A) a = ap (λ it. multiple C 256 b P ∷ it) (commits-snoc C P A a)
+
+-- ---- The tests of code, as the definitions of errors make them
+
+pub all_below-snoc : (p : ℕ) (l : List ℕ) (a : ℕ) → all_below p (l ++ [ a ]) ≡ (all_below p l && ltb a p)
+all_below-snoc p [] a = grind only
+all_below-snoc p (b ∷ l) a = grind only (all_below-snoc p l a)
+
+pub shares_below-snoc : (p : ℕ) (l : List Share) (s : Share)
+    → shares_below p (l ++ [ s ]) ≡ (shares_below p l && (ltb s.identifier p && ltb s.value p))
+shares_below-snoc p [] s = grind only
+shares_below-snoc p (t ∷ l) s = grind only (shares_below-snoc p l s)
+
+pub has-snoc : (x : ℕ) (l : List ℕ) (a : ℕ) → has x (l ++ [ a ]) ≡ (has x l || eqb a x)
+has-snoc x [] a = grind only
+has-snoc x (b ∷ l) a = grind only (has-snoc x l a)
+
+pub has-at : (x : ℕ) (l : List ℕ) (k : ℕ) → k < length l → get_or l k 0 ≡ x → has x l ≡ true
+has-at x [] k lt e = absurd (omega lt)
+has-at x (b ∷ l) zero lt e = grind only e
+has-at x (b ∷ l) (suc k) lt e = grind only (has-at x l k (omega lt) e)
+
+pub has-none : (x : ℕ) (l : List ℕ) → ((k : ℕ) → k < length l → get_or l k 0 ≢ x) → has x l ≡ false
+has-none x [] h = refl
+has-none x (b ∷ l) h =
+    let head : eqb b x ≡ false = grind only (h 0 (omega only)) in
+    let rest = has-none x l (λ k lt. h (suc k) (omega lt)) in
+    grind only (head, rest)
+
+pub repeats-at : (l : List ℕ) (a b : ℕ) → a < b → b < length l → get_or l a 0 ≡ get_or l b 0 → repeats l ≡ true
+repeats-at [] a b ab lt e = absurd (omega lt)
+repeats-at (x ∷ l) zero zero ab lt e = absurd (omega ab)
+repeats-at (x ∷ l) zero (suc b) ab lt e = grind only (has-at x l b (omega lt) (sym e))
+repeats-at (x ∷ l) (suc a) zero ab lt e = absurd (omega ab)
+repeats-at (x ∷ l) (suc a) (suc b) ab lt e = grind only (repeats-at l a b (omega ab) (omega lt) e)
+
+pub repeats-none : (l : List ℕ)
+    → ((a b : ℕ) → a < b → b < length l → get_or l a 0 ≢ get_or l b 0) → repeats l ≡ false
+repeats-none [] h = refl
+repeats-none (x ∷ l) h =
+    let head : has x l ≡ false = has-none x l (λ k lt e. h 0 (suc k) (omega only) (omega lt) (sym e)) in
+    let rest = repeats-none l (λ a b ab lt. h (suc a) (suc b) (omega ab) (omega lt)) in
+    grind only (head, rest)
+
+pub all_below-at : (p : ℕ) (l : List ℕ) (k a : ℕ) → get_elem? l k ≡ some a → ltb a p ≡ false → all_below p l ≡ false
+all_below-at p [] k a at off = absurd (cc at)
+all_below-at p (b ∷ l) zero a at off = grind only (off, at)
+all_below-at p (b ∷ l) (suc k) a at off = grind only (all_below-at p l k a at off)
+
+-- One more element taken
+pub take-at : {A : Type 0} (l : List A) (k : ℕ) (a : A) → get_elem? l k ≡ some a → take (suc k) l ≡ take k l ++ [ a ]
+take-at [] k a at = absurd (cc at)
+take-at (x ∷ l) zero a at = let e : x ≡ a = cc at in ap (λ y. y ∷ []) e
+take-at (x ∷ l) (suc k) a at = ap (λ r. x ∷ r) (take-at l k a at)
+
+-- An element is at an index below the length.
+pub index-below : {A : Type 0} (l : List A) (k : ℕ) (a : A) → get_elem? l k ≡ some a → k < length l
+index-below [] k a at = absurd (cc at)
+index-below (x ∷ l) zero a at = omega only
+index-below (x ∷ l) (suc k) a at = omega (index-below l k a at)
+
+-- ---- When `combine` succeeds
+
+pub inside-below : (p : ℕ) (l : List Share) → Inside p l → shares_below p l ≡ true
+inside-below p [] h = refl
+inside-below p (s ∷ l) h =
+    let here = h 0 s refl in
+    let rest = inside-below p l (λ i t at. h (suc i) t at) in
+    grind only (here.0, here.1, rest)
+
+-- `combine` gives Ok for shares that are elements, at least two, with identifiers that are not 0 and are distinct.
+-- Shares that `split_secret_with_coefficients` makes have identifiers 1, 2, .., so any two or more of them do; with
+-- the clause `secret`, t of them give the secret.
+pub combines : (p : ℕ) (l : List Share) → Inside p l → 2 ≤ length l
+    → ((k : ℕ) → k < length l → get_or (ids p l) k 0 ≢ 0) → Distinct (ids p l)
+    → combine_error p l ≡ none
+combines p l inside two nonzero distinct =
+    let size : length (ids p l) ≡ length l = length-ids p l in
+    let below = inside-below p l inside in
+    let lt2 : ltb (length l) 2 ≡ false = grind only two in
+    let h0 : has 0 (ids p l) ≡ false = has-none 0 (ids p l) (λ k lt. nonzero k (omega (lt, size))) in
+    let once : repeats (ids p l) ≡ false =
+      repeats-none (ids p l) (λ a b ab bl e. absurd (omega (ab, distinct a b (omega (ab, bl)) bl e))) in
+    grind_qf only (below, lt2, h0, once)

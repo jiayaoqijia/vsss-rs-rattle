@@ -1,0 +1,192 @@
+// Copyright 2026 The vsss-rs-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Feldman's verifiable sharing on secp256k1: commitments a0 G, a1 G, .. to the coefficients, which let each holder
+//! check a share without learning the secret
+//!
+//! The multiplication of points in `weierstrass` branches on the bits of the number, so a commitment's time depends
+//! on the coefficient, and the check's time on the share. The names end in `_vartime` for that.
+
+use crate::{Error, Scalars, Share, shamir};
+use field::{Field, Limbs};
+use std::marker::Model;
+use weierstrass::{Affine, Curve, Jacobian};
+use word::U256;
+
+ghost { from Rattle.field.specs use IsPrime, value };
+ghost { from Rattle.weierstrass.specs use IsPair, IsTriple, Triple, finite, infinity, multiple, point };
+ghost { from native.List use get_elem?, get_or };
+
+const P: U256 = U256::new(0xfffffffefffffc2f, 0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff);
+const G_X: U256 = U256::new(0x59f2815b16f81798, 0x029bfcdb2dce28d9, 0x55a06295ce870b07, 0x79be667ef9dcbbac);
+const G_Y: U256 = U256::new(0x9c47d08ffb10d4b8, 0xfd17b448a6855419, 0x5da4fbfc0e1108a8, 0x483ada7726a3c465);
+
+/// The commitments to the coefficients, as points that code holds
+#[derive(Clone, Drop)]
+pub struct Commitments {
+    points: Vec<Jacobian>,
+    ghost inside: { (i : ℕ) (t : Triple) → get_elem? points i ≡ Some t → IsTriple specs.secp256k1 t },
+}
+
+impl Model for Commitments {
+    ghost Value = { List Triple };
+    ghost Commitments = { λ points. points };
+}
+
+fn curve() -> Curve
+    ensures { result ≡ specs.secp256k1 }
+{
+    let f = Field::new(P);
+    Curve::new(f, f.zero(), f.element(U256::from_u64(7)))
+}
+
+fn generator(curve: &Curve) -> Affine
+    requires { curve.now ≡ specs.secp256k1 }
+    ensures { finite specs.secp256k1 result ≡ specs.G × IsPair specs.secp256k1 result }
+{
+    let f = curve.field();
+    Affine::new(f.element(G_X), f.element(G_Y))
+}
+
+impl Commitments {
+    /// How many there are, which is the threshold
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.points.len()
+    }
+
+    /// The coordinates of one, the highest byte first, or None for the point at infinity
+    pub fn coordinates(&self, i: usize) -> Option<([u8; 32], [u8; 32])> {
+        if i >= self.points.len() {
+            return None;
+        }
+        let curve = curve();
+        match curve.to_affine(self.points[i]) {
+            Some(q) => {
+                let f = curve.field();
+                Some((f.to_be_bytes(q.x()), f.to_be_bytes(q.y())))
+            }
+            None => None,
+        }
+    }
+}
+
+/// a0 G, a1 G, .. for the coefficients a0, a1, .. of the polynomial
+pub fn commitments_vartime(coefficients: &[Limbs]) -> Result<Commitments, Error>
+    ensures {
+        (c : _) → result ≡ Ok c
+          → specs.points specs.secp256k1 c ≡ specs.commits specs.secp256k1 specs.G (specs.values specs.order coefficients.now)
+    }
+    ensures outcome { specs.error_of result ≡ specs.commit_error coefficients.now }
+{
+    let n = Scalars::secp256k1().field();
+    let curve = curve();
+    let g = generator(&curve);
+    let mut points = Vec::new();
+    let mut i = 0;
+    while i < coefficients.len() {
+        let a = coefficients[i];
+        if !n.contains(a) {
+            return Err(Error::InvalidShareElement);
+        }
+        points.push(curve.mul(n.number(a), g));
+        i += 1;
+    }
+    Ok(Commitments { points })
+}
+
+/// Shares as `shamir::split_secret_with_coefficients` makes them, with the commitments to the coefficients
+pub fn split_secret_with_coefficients_vartime(
+    threshold: usize,
+    limit: usize,
+    coefficients: &[Limbs],
+) -> Result<(Vec<Share>, Commitments), Error>
+    ensures {
+        (shares : _) (c : _) → result ≡ Ok (shares, c)
+          → specs.points specs.secp256k1 c ≡ specs.commits specs.secp256k1 specs.G (specs.values specs.order coefficients.now)
+            × ((i : ℕ) (s : specs.Share) → get_elem? shares i ≡ Some s
+                → (value specs.order s.identifier ≡ i + 1)
+                  × (value specs.order s.value ≡ specs.eval specs.order (specs.values specs.order coefficients.now) (i + 1)))
+    }
+    ensures outcome { specs.error_of result ≡ specs.split_error specs.order threshold limit coefficients.now }
+{
+    let shares = shamir::split_secret_with_coefficients(&Scalars::secp256k1(), threshold, limit, coefficients)?;
+    let c = commitments_vartime(coefficients)?;
+    Ok((shares, c))
+}
+
+/// Whether two points that code holds are the same point
+fn same_point(curve: &Curve, a: Jacobian, b: Jacobian) -> bool
+    requires { curve.now ≡ specs.secp256k1 × IsTriple specs.secp256k1 a × IsTriple specs.secp256k1 b }
+    ensures { (result ≡ true) ↔ (point specs.secp256k1 a ≡ point specs.secp256k1 b) }
+{
+    let f = curve.field();
+    match (curve.to_affine(a), curve.to_affine(b)) {
+        (None, None) => true,
+        (Some(p), Some(q)) => f.is_same(p.x(), q.x()) & f.is_same(p.y(), q.y()),
+        _ => false,
+    }
+}
+
+/// Whether the share lies on the committed polynomial: y G = V0 + x V1 + x^2 V2 + .. for the share (x, y), whose
+/// identifier and value must not be 0, as in the crate. With the laws of the group, theorem `feldman` makes this y ≡ f(x).
+pub fn verify_share_vartime(commitments: &Commitments, share: &Share) -> bool
+    ensures {
+        share.now.identifier < specs.order → share.now.value < specs.order
+          → ((result ≡ true)
+              ↔ ((value specs.order share.now.identifier ≢ 0) × (value specs.order share.now.value ≢ 0)
+                  × (multiple specs.secp256k1 256 (value specs.order share.now.value) specs.G
+                      ≡ specs.csum specs.secp256k1 specs.order infinity (specs.points specs.secp256k1 commitments.now)
+                          (value specs.order share.now.identifier) 1)))
+    }
+    ensures exact {
+        (f : List ℕ) → specs.Laws specs.secp256k1 specs.order specs.G → specs.Below specs.order f
+          → specs.points specs.secp256k1 commitments.now ≡ specs.commits specs.secp256k1 specs.G f
+          → share.now.identifier < specs.order → share.now.value < specs.order
+          → ((result ≡ true)
+              ↔ ((value specs.order share.now.identifier ≢ 0) × (value specs.order share.now.value ≢ 0)
+                  × (value specs.order share.now.value ≡ specs.eval specs.order f (value specs.order share.now.identifier))))
+    }
+{
+    let n = Scalars::secp256k1().field();
+    let x = share.identifier();
+    let y = share.value();
+    if !(n.contains(x) & n.contains(y)) {
+        return false;
+    }
+    if n.is_zero(x) | n.is_zero(y) {
+        return false;
+    }
+    let curve = curve();
+    let points = &commitments.points;
+    let mut sum = curve.infinity();
+    let mut power = n.one();
+    let mut j = 0;
+    while j < points.len() {
+        let term = match curve.to_affine(points[j]) {
+            Some(q) => curve.mul(n.number(power), q),
+            None => curve.infinity(),
+        };
+        sum = curve.add(sum, term);
+        power = n.mul(power, x);
+        j += 1;
+    }
+    let lhs = curve.mul(n.number(y), generator(&curve));
+    same_point(&curve, lhs, sum)
+}
+
+/// Shares and commitments as `split_secret_with_coefficients_vartime` makes them, from a polynomial with random
+/// coefficients, which `shamir::random_coefficients` draws. Like `shamir::split_secret`, it has no contract.
+#[partial]
+#[unconfined]
+pub fn split_secret_vartime(threshold: usize, limit: usize, secret: Limbs) -> Result<(Vec<Share>, Commitments), Error> {
+    if limit < threshold {
+        return Err(Error::SharingLimitLessThanThreshold);
+    }
+    if threshold < 2 {
+        return Err(Error::SharingMinThreshold);
+    }
+    let coefficients = shamir::random_coefficients(&Scalars::secp256k1(), threshold, secret);
+    split_secret_with_coefficients_vartime(threshold, limit, &coefficients)
+}

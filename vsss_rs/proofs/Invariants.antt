@@ -1,0 +1,121 @@
+-- Copyright 2026 The vsss-rs-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.field.specs use times, value
+from Rattle.vsss_rs.crate.given use
+    feldman-commitments_vartime-given, feldman-verify_share_vartime-given,
+    shamir-elements-given, shamir-evaluate-given, shamir-inside-given, shamir-interpolate-given, shamir-split_secret_in-given, shamir-validate-given
+from Rattle.vsss_rs.specs use Share, basis, differences, eval, ids, product, sum_to, vals, values, without
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, length, refl, take, true, ℕ,
+    ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, get_or
+from Rattle.vsss_rs.specs use G, commits, csum, order, points, secp256k1
+from Rattle.vsss_rs.specs use all_below, has, shares_below
+from Rattle.weierstrass.specs use IsTriple, Triple, infinity, point
+
+abbrev pub shamir-evaluate {𝓁} : shamir-evaluate-given {𝓁, _}
+shamir-evaluate = record {
+  loop-i = λ now.
+    (value now.field.now now.sum
+      ≡ eval now.field.now (drop now.i (values now.field.now now.coefficients.now)) (value now.field.now now.x))
+    × (now.sum < now.field.now) × (now.i ≤ length now.coefficients.now);
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub shamir-split_secret_in {𝓁} : shamir-split_secret_in-given {𝓁, _}
+shamir-split_secret_in = record {
+  loop-i = λ now.
+    (length now.shares ≡ now.i) × (now.i ≤ now.limit)
+    × ((k : ℕ) (s : Share) → get_elem? now.shares k ≡ Some s
+        → (value now.field.now s.identifier ≡ k + 1)
+          × (value now.field.now s.value ≡ eval now.field.now (values now.field.now now.coefficients.now) (k + 1))
+          × (s.identifier < now.field.now) × (s.value < now.field.now));
+  loop-i-measure = λ now. now.limit - now.i;
+}
+
+abbrev pub shamir-validate {𝓁} : shamir-validate-given {𝓁, _}
+shamir-validate = record {
+  loop-k = λ now.
+    (now.k ≤ now.n) × (now.n ≡ length now.shares.now) × (2 ≤ now.n)
+    × (has 0 (take now.k (ids now.field.now now.shares.now)) ≡ false);
+  loop-k-measure = λ now. now.n - now.k;
+  loop-i = λ now.
+    (now.i ≤ now.n) × (now.n ≡ length now.shares.now) × (2 ≤ now.n)
+    × ((a b : ℕ) → a < now.i → a < b → b < now.n
+        → get_or (ids now.field.now now.shares.now) a 0 ≢ get_or (ids now.field.now now.shares.now) b 0)
+    × (has 0 (ids now.field.now now.shares.now) ≡ false);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-j = λ now.
+    (now.i < now.j) × (now.j ≤ now.n) × (now.i < now.n) × (now.n ≡ length now.shares.now) × (2 ≤ now.n)
+    × ((a b : ℕ) → a < now.i → a < b → b < now.n
+        → get_or (ids now.field.now now.shares.now) a 0 ≢ get_or (ids now.field.now now.shares.now) b 0)
+    × ((b : ℕ) → now.i < b → b < now.j
+        → get_or (ids now.field.now now.shares.now) now.i 0 ≢ get_or (ids now.field.now now.shares.now) b 0)
+    × (has 0 (ids now.field.now now.shares.now) ≡ false);
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub shamir-interpolate {𝓁} : shamir-interpolate-given {𝓁, _}
+shamir-interpolate = record {
+  loop-i = λ now.
+    let p = now.field.now in
+    let xs = ids p now.shares.now in
+    (value p now.secret ≡ sum_to p now.i (λ k. times p (get_or (vals p now.shares.now) k 0) (basis p xs k)))
+    × (now.secret < p) × (now.i ≤ now.n) × (now.n ≡ length now.shares.now);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-j = λ now.
+    let p = now.field.now in
+    let xs = ids p now.shares.now in
+    (value p now.secret ≡ sum_to p now.i (λ k. times p (get_or (vals p now.shares.now) k 0) (basis p xs k)))
+    × (now.secret < p) × (now.i < now.n) × (now.n ≡ length now.shares.now)
+    × (value p now.x ≡ get_or xs now.i 0) × (now.x < p)
+    × (value p now.num ≡ product p 1 (without (take now.j xs) now.i))
+    × (value p now.den ≡ product p 1 (differences p (get_or xs now.i 0) (without (take now.j xs) now.i)))
+    × (now.num < p) × (now.den < p) × (now.j ≤ now.n);
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub shamir-elements {𝓁} : shamir-elements-given {𝓁, _}
+shamir-elements = record {
+  loop-i = λ now.
+    (now.all ≡ true → (k a : ℕ) → k < now.i → get_elem? now.numbers.now k ≡ Some a → a < now.field.now)
+    × (now.i ≤ length now.numbers.now)
+    × (now.all ≡ all_below now.field.now (take now.i now.numbers.now));
+  loop-i-measure = λ now. length now.numbers - now.i;
+}
+
+abbrev pub shamir-inside {𝓁} : shamir-inside-given {𝓁, _}
+shamir-inside = record {
+  loop-i = λ now.
+    (now.all ≡ true → (k : ℕ) (s : Share) → k < now.i → get_elem? now.shares.now k ≡ Some s
+        → (s.identifier < now.field.now) × (s.value < now.field.now))
+    × (now.i ≤ length now.shares.now)
+    × (now.all ≡ shares_below now.field.now (take now.i now.shares.now));
+  loop-i-measure = λ now. length now.shares - now.i;
+}
+
+abbrev pub feldman-commitments_vartime {𝓁} : feldman-commitments_vartime-given {𝓁, _}
+feldman-commitments_vartime = record {
+  loop-i = λ now.
+    ((k : ℕ) (t : Triple) → get_elem? now.points k ≡ Some t → IsTriple secp256k1 t)
+    × (points secp256k1 now.points ≡ commits secp256k1 G (take now.i (values order now.coefficients.now)))
+    × (length now.points ≡ now.i) × (now.i ≤ length now.coefficients.now)
+    × (all_below order (take now.i now.coefficients.now) ≡ true);
+  loop-i-measure = λ now. length now.coefficients - now.i;
+}
+
+abbrev pub feldman-verify_share_vartime {𝓁} : feldman-verify_share_vartime-given {𝓁, _}
+feldman-verify_share_vartime = record {
+  loop-j = λ now.
+    let pts = points secp256k1 now.commitments.now in
+    let x = value order now.x in
+    (csum secp256k1 order (point secp256k1 now.sum) (drop now.j pts) x (value order now.power)
+      ≡ csum secp256k1 order infinity pts x 1)
+    × IsTriple secp256k1 now.sum × (now.power < order) × (now.j ≤ length now.commitments.now);
+  loop-j-measure = λ now. length now.commitments - now.j;
+}
