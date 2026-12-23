@@ -17,7 +17,7 @@ from native.List use get_elem?, get_elem?-eq-none
 from std.Bool use ◌&&◌
 from std.Option use none, some
 use Rattle.vsss_rs.crate.needs as needs
-from Rattle.vsss_rs.crate.proofs.Lists use
+from Rattle.vsss_rs.specs.Lemmas.Lists use
     all_below-at, all_below-snoc, has-at, has-snoc, repeats-at, repeats-none, shares_below-snoc, take-at,
     commits-snoc, length-points, points-drop, points-snoc, value-below,
     differences-snoc, horner-step, ids-at, ids-below, length-ids, length-vals, length-values, on-lists, product-snoc,
@@ -38,8 +38,6 @@ from Rattle.vsss_rs.specs.Lemmas.Polynomials use combined
 from native.List use get_or, length-append, length-take_of_le, take-length, take-suc
 from native.Nat use mod-eq_of_lt
 from std.Path use ap, ap₂, sym, ◌∙◌
-
-pub mod Lists
 
 pub ruleset default_tactic = (auto, length-ids, length-vals, length-values)
 

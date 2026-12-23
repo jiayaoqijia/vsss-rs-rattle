@@ -1,0 +1,22 @@
+// Copyright 2026 The vsss-rs-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+// A function with a contract, proved with a theorem of the library.
+
+use field::Limbs;
+use vsss_rs::{Error, Scalars, Share, shamir};
+
+ghost { from Rattle.vsss_rs.specs use Distinct, Inside, error_of, ids };
+ghost { from native.List use get_or };
+
+/// Combines shares that are elements, two or more, with identifiers other than 0 and distinct. It never fails: the
+/// proof cites the library's theorem `combines`.
+pub fn combine_valid(scalars: &Scalars, shares: &[Share]) -> Result<Limbs, Error>
+    requires inside { Inside scalars.now shares.now }
+    requires two { 2 ≤ length shares.now }
+    requires nonzero { (k : ℕ) → k < length shares.now → get_or (ids scalars.now shares.now) k 0 ≢ 0 }
+    requires distinct { Distinct (ids scalars.now shares.now) }
+    ensures { error_of result ≡ None }
+{
+    shamir::combine(scalars, shares)
+}

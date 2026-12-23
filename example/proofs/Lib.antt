@@ -5,5 +5,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.example.crate.needs use valid-combine_valid-returns-goal
+from Rattle.vsss_rs.specs.Lemmas.Lists use combines
+from std.Path use ◌∙◌
+
+-- `combine` has no error for such shares, by the library's theorem.
+pub valid-combine_valid-returns {𝓁} : valid-combine_valid-returns-goal {𝓁}
+valid-combine_valid-returns known =
+    known.combine.ensures.outcome
+      ∙ combines _ _ known.requires.inside known.requires.two known.requires.nonzero known.requires.distinct
 
 pub ruleset default_tactic = (auto)

@@ -186,7 +186,7 @@ Four theorems carry the scheme, three of them in [`vsss_rs/specs/Lemmas`](vsss_r
 - **`hiding`**: for distinct nonzero identifiers, any values and any secret `s`, there is a polynomial with one
   coefficient more than there are identifiers, which is `s` at 0 and gives exactly those values. So t − 1 shares fit
   every secret alike.
-- **`combines`** (in `vsss_rs/proofs/Lists.antt`): shares that are elements, two or more, with identifiers other
+- **`combines`** (in `vsss_rs/specs/Lemmas/Lists.antt`): shares that are elements, two or more, with identifiers other
   than 0 and distinct, have no `combine_error`, so `combine` gives `Ok`. With `combined`, any t shares that `split`
   made give the secret back.
 - **`feldman`**: in a group with the laws of `Laws` (sums and multiples of `a G` add and multiply their numbers modulo
@@ -295,7 +295,7 @@ help with the language and its proofs, so install them too.
 | Folder | Contents |
 |:--|:--|
 | [`vsss_rs/src`](vsss_rs/src) | The code, with its contracts |
-| [`vsss_rs/specs`](vsss_rs/specs) | Polynomials, the interpolation, Feldman's sum, and the theorems |
+| [`vsss_rs/specs`](vsss_rs/specs) | Polynomials, the interpolation, Feldman's sum, and in `specs/Lemmas` the theorems, which other crates import as `Rattle.vsss_rs.specs.Lemmas.NAME` |
 | [`vsss_rs/proofs`](vsss_rs/proofs) | The proofs |
 | [`field`](field), [`weierstrass`](weierstrass), [`word`](word) | Numbers modulo a prime, points of a curve, words of 256 bits, with their proofs |
 | [`getrandom`](getrandom) | Random bytes from Linux, with proofs: a copy of getrandom-rattle's package |

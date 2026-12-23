@@ -6,6 +6,8 @@
 use vsss_rs::{Scalars, Share, feldman, shamir};
 use word::U256;
 
+mod valid;
+
 fn main() {
     let scalars = Scalars::secp256k1();
     let field = scalars.field();
@@ -21,6 +23,7 @@ fn main() {
     }
     let three = [shares[4], shares[0], shares[2]];
     let back = shamir::combine(&scalars, &three).expect("three valid shares");
+    assert!(valid::combine_valid(&scalars, &three).is_ok());
     println!("shares 5, 1 and 3 give {:x}", field.number(back).saturating_u64());
     assert!(field.to_be_bytes(back) == field.to_be_bytes(secret));
     let two = [shares[1], shares[3]];
