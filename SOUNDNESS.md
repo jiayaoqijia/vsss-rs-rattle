@@ -20,7 +20,7 @@ has the details.
 
 **Each of these functions gives `Ok` exactly when its definition of errors says none**, and otherwise the error that
 the crate gives first: `split_error`, `combine_error` and `commit_error` in `vsss_rs/specs/Lib.antt`. `combines` in
-`vsss_rs/proofs/Lists.antt` shows that shares that are elements, two or more, with distinct identifiers other than 0,
+`vsss_rs/specs/Lemmas/Lists.antt` shows that shares that are elements, two or more, with distinct identifiers other than 0,
 have none.
 
 **Three theorems**, in [`vsss_rs/specs/Lemmas`](vsss_rs/specs/Lemmas), over any prime:

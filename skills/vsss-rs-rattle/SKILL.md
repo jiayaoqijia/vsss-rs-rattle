@@ -76,7 +76,7 @@ A contract sees a number as its value below the order (`value p a`), and a share
 | any of these, with `result` | `error_of result ≡ split_error p t n cs`, `combine_error p shares`, `commit_error cs` or `split_error order t n cs`: `none` exactly when it is `Ok`, else the error that code gives first |
 | `feldman::verify_share_vartime(c, share)` | `true` ↔ the identifier and value aren't 0 and `y G` is `csum` of `c` at the identifier; given `Laws`, ↔ they aren't 0 and the value is `eval f` there |
 
-`combines` (Rattle.vsss_rs.crate.proofs.Lists) gives `combine_error p shares ≡ none` for two or more shares that are
+`combines` (Rattle.vsss_rs.specs.Lemmas.Lists, as `combine_valid` in [`example`](../../example) cites it) gives `combine_error p shares ≡ none` for two or more shares that are
 elements, with identifiers other than 0 and distinct, so `combine` is then `Ok`. The theorems `combined`, `hiding` (Rattle.vsss_rs.specs.Lemmas.Polynomials) and `feldman`
 (Rattle.vsss_rs.specs.Lemmas.Feldman) state the scheme's facts over any prime: t shares give the secret, fewer fit
 every secret, and Feldman's check is exact. To show `OnPolynomial` for shares that came from a split, use the split's
